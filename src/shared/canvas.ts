@@ -569,3 +569,251 @@ export function arrangeCanvasFrames(
 
   return positions
 }
+
+export interface CanvasFitOptions {
+  /** Space kept clear on the top, left, and right workspace edges. */
+  padding: number
+  /** Space kept clear above the bottom edge (the floating canvas bar). */
+  bottomInset: number
+  /**
+   * Floating overlay pinned to the bottom-right corner (the minimap), in
+   * workspace pixels including its own margin. Null when it is hidden.
+   */
+  corner: Size | null
+  minZoom: number
+  maxZoom: number
+}
+
+export interface CanvasFitView {
+  zoom: number
+  pan: CanvasPosition
+}
+
+interface FitArea {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+function fitInto(bounds: Rect, area: FitArea, options: CanvasFitOptions): CanvasFitView {
+  const width = Math.max(1, area.right - area.left)
+  const height = Math.max(1, area.bottom - area.top)
+  const zoom = Math.min(
+    options.maxZoom,
+    Math.max(options.minZoom, Math.min(width / bounds.width, height / bounds.height, 1))
+  )
+  return {
+    zoom,
+    pan: {
+      x: Math.round((area.left + area.right) / 2 - (bounds.x + bounds.width / 2) * zoom),
+      y: Math.round((area.top + area.bottom) / 2 - (bounds.y + bounds.height / 2) * zoom)
+    }
+  }
+}
+
+/**
+ * Camera that shows every frame without letting floating overlays (bottom
+ * canvas bar, bottom-right minimap) cover browser content. Native overlay
+ * views always stack above pane views, so overlap would hide page content.
+ */
+export function canvasFitView(
+  bounds: Rect,
+  workspace: Size,
+  options: CanvasFitOptions
+): CanvasFitView | null {
+  if (
+    !Number.isFinite(bounds.x) ||
+    !Number.isFinite(bounds.y) ||
+    !(bounds.width > 0) ||
+    !(bounds.height > 0) ||
+    !(workspace.width > 0) ||
+    !(workspace.height > 0)
+  ) {
+    return null
+  }
+
+  const { padding } = options
+  const base: FitArea = {
+    left: padding,
+    top: padding,
+    right: workspace.width - padding,
+    bottom: workspace.height - options.bottomInset
+  }
+  const plain = fitInto(bounds, base, options)
+  const corner = options.corner
+  if (!corner || corner.width <= 0 || corner.height <= 0) {
+    return plain
+  }
+
+  const cornerLeft = workspace.width - corner.width
+  const cornerTop = workspace.height - corner.height
+  const screenRight = plain.pan.x + (bounds.x + bounds.width) * plain.zoom
+  const screenBottom = plain.pan.y + (bounds.y + bounds.height) * plain.zoom
+  if (screenRight <= cornerLeft || screenBottom <= cornerTop) {
+    return plain
+  }
+
+  // Reserve either a bottom band or a right column for the corner overlay,
+  // whichever keeps the content larger.
+  const gap = padding
+  const aboveCorner = fitInto(
+    bounds,
+    { ...base, bottom: Math.min(base.bottom, cornerTop - gap) },
+    options
+  )
+  const besideCorner = fitInto(
+    bounds,
+    { ...base, right: Math.min(base.right, cornerLeft - gap) },
+    options
+  )
+  return besideCorner.zoom > aboveCorner.zoom ? besideCorner : aboveCorner
+}
+
+/**
+ * Smallest scale at which pane-header buttons (28 px at 100%) still meet the
+ * 24 px minimum target size.
+ */
+export const PANE_CHROME_MIN_SCALE = 6 / 7
+
+export type PaneChromeMode = 'full' | 'compact' | 'label'
+
+export interface PaneChromeLayout {
+  mode: PaneChromeMode
+  /** CSS transform scale applied to the header. */
+  scale: number
+  /** Unscaled header width in CSS pixels. */
+  width: number
+  /** Unscaled header height in CSS pixels. */
+  height: number
+}
+
+/**
+ * Pane header presentation for a canvas zoom. The header always occupies the
+ * frame's world header band (CANVAS_HEADER_HEIGHT × zoom on screen), so pane
+ * geometry and native view bounds never depend on the chrome mode.
+ *
+ * - full: the two-row header scales with the canvas.
+ * - compact: one row held at PANE_CHROME_MIN_SCALE so targets stay ≥ 24 px.
+ * - label: too small for a row of controls; only the title is shown, still
+ *   at the minimum scale so it stays readable.
+ */
+export function paneChromeLayout(zoom: number, worldWidth: number): PaneChromeLayout {
+  const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1
+  const safeWidth = Number.isFinite(worldWidth) && worldWidth > 0 ? worldWidth : 0
+  if (safeZoom >= PANE_CHROME_MIN_SCALE - 1e-6) {
+    return { mode: 'full', scale: safeZoom, width: safeWidth, height: CANVAS_HEADER_HEIGHT }
+  }
+  // Below the minimum, hold the header at the minimum scale inside the same
+  // screen band: one row of controls while 32 px still fits, then title only.
+  const ratio = safeZoom / PANE_CHROME_MIN_SCALE
+  return {
+    mode: safeZoom >= PANE_CHROME_MIN_SCALE / 2 - 1e-6 ? 'compact' : 'label',
+    scale: PANE_CHROME_MIN_SCALE,
+    width: safeWidth * ratio,
+    height: CANVAS_HEADER_HEIGHT * ratio
+  }
+}
+
+/** True when every frame lies fully inside the visible canvas area. */
+export function canvasFramesInView(
+  frames: ReadonlyArray<Rect>,
+  view: { pan: CanvasPosition; zoom: number },
+  area: Size
+): boolean {
+  if (!(view.zoom > 0) || !(area.width > 0) || !(area.height > 0)) {
+    return false
+  }
+  const tolerance = 1
+  return frames.every((frame) => {
+    const left = view.pan.x + frame.x * view.zoom
+    const top = view.pan.y + frame.y * view.zoom
+    return (
+      left >= -tolerance &&
+      top >= -tolerance &&
+      left + frame.width * view.zoom <= area.width + tolerance &&
+      top + frame.height * view.zoom <= area.height + tolerance
+    )
+  })
+}
+
+function overlapsWithGap(a: Rect, b: Rect, gap: number): boolean {
+  return (
+    a.x < b.x + b.width + gap &&
+    b.x < a.x + a.width + gap &&
+    a.y < b.y + b.height + gap &&
+    b.y < a.y + a.height + gap
+  )
+}
+
+/**
+ * Positions for newly added frames. Existing frames never move. New frames
+ * continue the last row and wrap into a grid whose column count follows the
+ * visible canvas aspect ratio, so a large batch stays fittable instead of
+ * growing one ever-wider row.
+ */
+export function placeNewCanvasFrames(
+  existing: ReadonlyArray<Rect>,
+  added: ReadonlyArray<CanvasArrangeFrame>,
+  viewAspect: number,
+  gap = CANVAS_GAP
+): Record<string, CanvasPosition> {
+  const placed = existing.filter(validCanvasSnapTarget).map((frame) => ({ ...frame }))
+  const items = arrangeableFrames(added)
+  const positions: Record<string, CanvasPosition> = {}
+  if (items.length === 0) {
+    return positions
+  }
+
+  const all = [...placed, ...items]
+  const cellWidth = all.reduce((sum, frame) => sum + frame.width, 0) / all.length + gap
+  const cellHeight = all.reduce((sum, frame) => sum + frame.height, 0) / all.length + gap
+  const aspect = Number.isFinite(viewAspect) && viewAspect > 0 ? viewAspect : 16 / 10
+  const columns = Math.max(1, Math.round(Math.sqrt((all.length * aspect * cellHeight) / cellWidth)))
+
+  const left = placed.length > 0 ? Math.min(...placed.map((frame) => frame.x)) : CANVAS_ORIGIN
+  const top = placed.length > 0 ? Math.min(...placed.map((frame) => frame.y)) : CANVAS_ORIGIN
+  const wrapRight = left + columns * cellWidth - gap
+
+  // Continue after the last frame in reading order.
+  let x = left
+  let rowTop = top
+  if (placed.length > 0) {
+    const last = placed.reduce((best, frame) =>
+      frame.y > best.y || (frame.y === best.y && frame.x > best.x) ? frame : best
+    )
+    rowTop = last.y
+    x = last.x + last.width + gap
+  }
+
+  const maxSteps = (placed.length + items.length + 2) * 4
+  for (const item of items) {
+    let candidate: Rect | null = null
+    for (let step = 0; step < maxSteps; step += 1) {
+      if (x > left && x + item.width > wrapRight) {
+        const band = { x: -Infinity, y: rowTop, width: Infinity, height: 1 }
+        const rowBottom = placed
+          .filter((frame) => frame.y < band.y + band.height && band.y < frame.y + frame.height)
+          .reduce((bottom, frame) => Math.max(bottom, frame.y + frame.height), rowTop)
+        rowTop = rowBottom + gap
+        x = left
+      }
+      const next = { x, y: rowTop, width: item.width, height: item.height }
+      const blockers = placed.filter((frame) => overlapsWithGap(next, frame, gap - 0.5))
+      if (blockers.length === 0) {
+        candidate = next
+        break
+      }
+      x = Math.max(...blockers.map((frame) => frame.x + frame.width)) + gap
+    }
+    if (!candidate) {
+      const bottom = placed.reduce((value, frame) => Math.max(value, frame.y + frame.height), top)
+      candidate = { x: left, y: bottom + gap, width: item.width, height: item.height }
+      rowTop = candidate.y
+    }
+    positions[item.id] = { x: Math.round(candidate.x), y: Math.round(candidate.y) }
+    placed.push(candidate)
+    x = candidate.x + candidate.width + gap
+  }
+  return positions
+}

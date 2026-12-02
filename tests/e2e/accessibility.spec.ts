@@ -283,6 +283,10 @@ test('Accessibility: roles, names, focus, dialogs, and axe audit', async () => {
       await expect(addPaneButton).toBeEnabled()
       await expect(addPaneButton).toHaveAttribute('aria-haspopup', 'menu')
       await expect(addPaneButton).toHaveAttribute('aria-expanded', 'false')
+      const starButton = banner.getByRole('button', { name: 'Star BrowserDeck on GitHub' })
+      const sponsorButton = banner.getByRole('button', { name: 'Sponsor BrowserDeck' })
+      await expect(starButton).toHaveAttribute('title', 'Star BrowserDeck on GitHub')
+      await expect(sponsorButton).toHaveAttribute('title', 'Sponsor BrowserDeck')
       await expect(banner.getByRole('button', { name: 'Profiles' })).toHaveCount(0)
       await expect(banner.getByRole('button', { name: 'Hand tool' })).toHaveCount(0)
       await expect(banner.getByRole('button', { name: /^Appearance:/ })).toHaveCount(0)
@@ -290,16 +294,23 @@ test('Accessibility: roles, names, focus, dialogs, and axe audit', async () => {
 
       await shellPage.evaluate(() => document.body.focus())
       await shellPage.keyboard.press('Tab')
-      const tabFocus = await readFocus(shellPage)
-      expect(tabFocus.ariaLabel).toBe('Add browser')
-      expect(tabFocus.focusVisible).toBe(true)
-      expect(tabFocus.outlineStyle).toBe('solid')
-      expect(Number.parseFloat(tabFocus.outlineWidth)).toBeGreaterThanOrEqual(2)
+      const starFocus = await readFocus(shellPage)
+      expect(starFocus.ariaLabel).toBe('Star BrowserDeck on GitHub')
+      expect(starFocus.focusVisible).toBe(true)
+      expect(starFocus.outlineStyle).toBe('solid')
+      expect(Number.parseFloat(starFocus.outlineWidth)).toBeGreaterThanOrEqual(2)
+
+      await shellPage.keyboard.press('Tab')
+      expect((await readFocus(shellPage)).ariaLabel).toBe('Sponsor BrowserDeck')
+      await shellPage.keyboard.press('Tab')
+      expect((await readFocus(shellPage)).ariaLabel).toBe('Add browser')
 
       const axPairs = await readAccessibilityTree(shellPage)
       expect(axPairs).toContain('banner:')
       expect(axPairs).toContain('main:Browser workspace')
       expect(axPairs).toContain('button:Reload browser')
+      expect(axPairs).toContain('button:Star BrowserDeck on GitHub')
+      expect(axPairs).toContain('button:Sponsor BrowserDeck')
       expect(axPairs).toContain('button:Add browser')
       expect(axPairs.some((pair) => pair.startsWith('textbox:Address for '))).toBe(true)
     })
@@ -505,6 +516,34 @@ test('Accessibility: roles, names, focus, dialogs, and axe audit', async () => {
         'data-pane-id',
         secondPane.id
       )
+    })
+
+    await test.step('pane chrome keeps 24 px targets at every canvas zoom', async () => {
+      // Below the minimum chrome scale the header switches to a compact row
+      // (50%) or a title-only label (25%) instead of shrinking its controls.
+      const zoomPage = await findZoomPage(app as ElectronApplication)
+      const zoomMenu = shellPage.getByRole('menu', { name: 'Zoom' })
+      const chooseZoom = async (name: string) => {
+        await zoomPage.getByRole('button', { name: 'Choose zoom level' }).click()
+        await expect(zoomMenu).toBeVisible()
+        await zoomMenu
+          .getByRole('menuitemradio', { name, exact: true })
+          .or(zoomMenu.getByRole('menuitem', { name, exact: true }))
+          .click()
+        await expect(zoomMenu).toHaveCount(0)
+      }
+      for (const [name, mode] of [
+        ['50%', 'compact'],
+        ['25%', 'label']
+      ] as const) {
+        await chooseZoom(name)
+        await expect(shellPage.locator('.pane-card').first()).toHaveClass(
+          new RegExp(`pane-chrome-${mode}`)
+        )
+        expect(await auditWithAxe(shellPage, '.workspace')).toEqual([])
+      }
+      await chooseZoom('Reset (100%)')
+      await expect(shellPage.locator('.pane-card').first()).toHaveClass(/pane-chrome-full/)
     })
 
     await test.step('workspace dialog names, focus trap, axe audit, and focus return', async () => {

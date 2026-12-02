@@ -82,6 +82,7 @@ describe('canvas minimap state validation', () => {
   const validState = {
     theme: 'dark',
     zoom: 1.25,
+    collapsed: false,
     panes: [
       {
         id: 'pane-a',
@@ -103,6 +104,8 @@ describe('canvas minimap state validation', () => {
   it('rejects malformed themes, zoom, panes, and viewports', () => {
     expect(parseCanvasMinimapState({ ...validState, theme: 'sepia' })).toBeNull()
     expect(parseCanvasMinimapState({ ...validState, zoom: 0.1 })).toBeNull()
+    expect(parseCanvasMinimapState({ ...validState, collapsed: 'yes' })).toBeNull()
+    expect(parseCanvasMinimapState({ ...validState, collapsed: undefined })).toBeNull()
     expect(
       parseCanvasMinimapState({
         ...validState,

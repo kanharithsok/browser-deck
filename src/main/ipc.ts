@@ -1,5 +1,6 @@
-import { ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { ipcMain, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import type { CanvasSize } from '../shared/geometry'
+import { PROJECT_LINKS, isProjectLink } from '../shared/links'
 import {
   IPC_CHANNELS,
   type CanvasOverlayVisibility,
@@ -413,6 +414,24 @@ export function registerIpcHandlers(context: IpcContext): void {
   )
 
   ipcMain.handle(
+    IPC_CHANNELS.openProjectLink,
+    async (event, payload: unknown): Promise<ScriptResult> => {
+      if (!isTrustedSender(event, context)) {
+        return unauthorized
+      }
+      if (!isProjectLink(payload)) {
+        return { ok: false, error: 'Invalid project link.' }
+      }
+      try {
+        await shell.openExternal(PROJECT_LINKS[payload])
+        return { ok: true }
+      } catch {
+        return { ok: false, error: 'Could not open the link.' }
+      }
+    }
+  )
+
+  ipcMain.handle(
     IPC_CHANNELS.openPaneDevTools,
     (event, payload: unknown): ScriptResult => {
       if (!isTrustedSender(event, context)) {
@@ -711,8 +730,9 @@ export function registerIpcHandlers(context: IpcContext): void {
         return { ok: false, error: 'Invalid canvas minimap action.' }
       }
       if (action.type === 'collapse') {
+        // Resize immediately for responsiveness; the shell records the user's
+        // explicit choice so automatic collapsing stops overriding it.
         context.setCanvasMinimapCollapsed(action.collapsed)
-        return { ok: true }
       }
       context.forwardCanvasMinimapAction(action)
       return { ok: true }

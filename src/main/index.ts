@@ -94,6 +94,8 @@ let shellView: WebContentsView | null = null
 let minimapView: WebContentsView | null = null
 let minimapVisible = false
 let minimapCollapsed = false
+let minimapPendingCollapsed: boolean | null = null
+let minimapPendingUntil = 0
 let minimapLoaded = false
 let lastCanvasMinimapState: CanvasMinimapState | null = null
 let zoomView: WebContentsView | null = null
@@ -1048,6 +1050,8 @@ function focusShellAfterMinimapAction(): void {
 
 function setCanvasMinimapCollapsed(collapsed: boolean): void {
   minimapCollapsed = collapsed
+  minimapPendingCollapsed = collapsed
+  minimapPendingUntil = Date.now() + 2000
   if (mainWindow && minimapView && !minimapView.webContents.isDestroyed()) {
     syncMinimapBounds(mainWindow, minimapView)
     if (minimapVisible) {
@@ -1177,6 +1181,21 @@ function forwardCanvasZoomAction(action: CanvasZoomAction): void {
 
 function forwardCanvasMinimapState(state: CanvasMinimapState): void {
   lastCanvasMinimapState = state
+  // A user toggle wins over shell states sent before the shell saw it.
+  if (minimapPendingCollapsed !== null) {
+    if (state.collapsed === minimapPendingCollapsed || Date.now() > minimapPendingUntil) {
+      minimapPendingCollapsed = null
+    }
+  }
+  if (minimapPendingCollapsed === null && state.collapsed !== minimapCollapsed) {
+    minimapCollapsed = state.collapsed
+    if (mainWindow && minimapView && !minimapView.webContents.isDestroyed()) {
+      syncMinimapBounds(mainWindow, minimapView)
+      if (minimapVisible) {
+        raiseMinimapView()
+      }
+    }
+  }
   if (
     minimapLoaded &&
     minimapView &&
@@ -1490,6 +1509,7 @@ async function createWindow(): Promise<void> {
     minimapView = null
     minimapVisible = false
     minimapCollapsed = false
+    minimapPendingCollapsed = null
     minimapLoaded = false
     lastCanvasMinimapState = null
 
@@ -1522,6 +1542,8 @@ async function createWindow(): Promise<void> {
     viewStates: () => browserManager?.viewStates() ?? [],
     emulationState: (paneId) => browserManager?.emulationState(paneId) ?? null,
     viewOrder: () => browserManager?.viewOrder() ?? [],
+    parkedPaneIds: () => browserManager?.parkedPaneIds() ?? [],
+    canvasZoom: () => browserManager?.canvasZoomValue() ?? 1,
     readCookie: (paneId) => browserManager?.readCookie(paneId) ?? Promise.resolve(null),
     webContentsId: (paneId) => browserManager?.getWebContentsId(paneId) ?? null,
     webContentsCount: () =>

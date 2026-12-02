@@ -2420,6 +2420,37 @@ Record material technical decisions here. Keep entries short but include context
   - `npm view` confirms `electron-builder` 26.18.0 and 26.18.1 pin the vulnerable ranges, while 27.0.0-alpha.15 still uses `minimatch ^10.2.5`.
   - `npm run package:dir` remains the packaging regression check for the next dependency update.
 
+## ADR-081 — Project links use a fixed main-process allowlist
+
+- **Status:** Accepted
+- **Date:** 2026-11-23
+- **Context:** The top-right toolbar now exposes GitHub Star and Sponsor actions. These need to open external pages from the trusted shell, but a generic “open this URL” bridge would give remote-content-adjacent shell code an arbitrary `shell.openExternal` primitive. The app also cannot know whether the user has starred the repository without OAuth and a network request, so a filled star or live count would be misleading.
+
+- **Decision:**
+  1. Keep the repository and sponsor destinations in the pure shared module `src/shared/links.ts` as a fixed `PROJECT_LINKS` map.
+  2. Expose a typed `openProjectLink('repository' | 'sponsor')` IPC operation. Main re-validates the trusted shell sender and the target, then calls `shell.openExternal` with the mapped URL.
+  3. Never accept a URL from the renderer for this action, and make no network request until the user clicks.
+  4. Keep Add as the primary far-right action; Star and Sponsor are quiet icon buttons with accessible names and tooltips.
+  5. Do not render a live star count or persist a “starred” state.
+
+- **Alternatives considered:**
+  - **Expose a generic external-URL IPC.** Rejected; it would give the shell an arbitrary external-open primitive.
+  - **Open the link from the renderer with `window.open`.** Rejected; the trusted shell already routes external opens through main, and renderer-only behavior would bypass the boundary.
+  - **Put the actions in the native app menu only.** Rejected; the owner requested a visible top-right action, and two small icons fit the compact toolbar.
+  - **Show a live GitHub star count.** Rejected; it adds a network dependency, a failure state, and stale data without helping the core workflow.
+
+- **Consequences:**
+  - Changing the repository or sponsor URL requires an app update.
+  - Clicking either action opens the user's system browser; BrowserDeck does not embed GitHub or authenticate the user.
+  - The buttons remain inert only until clicked; there is no background traffic.
+  - The toolbar gains two 28 px controls but remains within the 720 px minimum window width.
+
+- **Evidence / verification:**
+  - Unit tests verify the exact repository/sponsor map and reject arbitrary URLs and unknown targets.
+  - E2e stubs `shell.openExternal`, verifies both fixed URLs, and confirms `https://example.com` is rejected by main.
+  - Accessibility e2e verifies both names/tooltips and the Star → Sponsor → Add tab order; axe coverage remains clean.
+  - A 720 × 520 window check confirms the toolbar does not overflow.
+
 ### ADR-NNN — Title
 
 - **Status:** Proposed / Accepted / Superseded
@@ -2429,3 +2460,43 @@ Record material technical decisions here. Keep entries short but include context
 - **Alternatives considered:**
 - **Consequences:**
 - **Evidence / verification:**
+
+## ADR-082 — Reveal native views from beneath the shell after a fresh frame
+
+- **Status:** Accepted
+- **Date:** 2026-12-02
+- **Context:** Native pane views are hidden during Canvas gestures and while an emulated page loads. A hidden `WebContentsView` does not render, so showing it at a new size or emulation scale presented its last frame first: zooming visibly flickered at gesture end (pages briefly drawn at the previous scale), and newly loading panes rendered their unemulated layout at the on-screen width before re-zooming when load-stop applied emulation. A view moved outside the window instead reports a 0 × 0 viewport to its page, as a hidden view does.
+
+- **Decision:**
+  1. "Park" a view instead of revealing it in place: keep its real bounds and `visible` state, but restack it to index 0, beneath the opaque trusted shell. Chromium keeps rendering it at its true viewport while the shell's snapshot or placeholder covers it.
+  2. Park on any shell hidden → visible transition, for panes that are not ready and need emulation, and on cross-document main-frame navigations (`did-start-navigation`, `isMainFrame && !isSameDocument`) that need emulation. Same-document (history API) navigations do not park.
+  3. Unpark once the latest emulation command has resolved (resent after parking) and the page has produced two animation frames, measured with a constant script in an isolated world and capped at 150 ms; then restack the view where it was, or where a raise/lower request made while parked asked for it.
+  4. Compute "just above the shell" from the live child list rather than assuming the shell is at index 0.
+
+- **Alternatives considered:**
+  - **Move parked views outside the window.** Rejected; the page sees a 0 × 0 viewport, which can trigger responsive re-layouts and scroll resets.
+  - **Keep views live during gestures.** Rejected; every wheel step would re-emulate and re-position live pages, producing jitter and cost on many-pane canvases.
+  - **Fixed delay before reveal.** Rejected; too short on heavy pages, wasteful on light ones.
+
+- **Consequences:**
+  - Views appear about one to two frames later after a gesture, with the snapshot shown meanwhile.
+  - Emulated panes show the loading placeholder until their first correctly scaled frame instead of an unfitted page.
+  - The isolated-world script is constant, returns only a boolean, and exposes nothing to remote content.
+
+- **Evidence / verification:**
+  - ScreenCaptureKit frame captures (~30 fps) of a 16-pane canvas: before, a one-frame stale-scale blip at zoom end (mean pixel difference 13.8 in and 22 out) and unfitted layouts during initial load; after, no blips, only the snapshot-to-live sharpening step.
+  - E2e samples view state every 4 ms through two Ctrl+wheel gestures and fails if any view goes from hidden to live without parking; verified to fail with the reveal parking disabled.
+  - The first document of a fixture pane records its fitted 560 × 700 viewport (it recorded 0 × 0 with off-window parking).
+
+## ADR-083 — Release 1.2.0 with patched cross-spawn and build-only tar/minimatch advisories accepted
+
+- **Status:** Accepted
+- **Date:** 2026-12-02
+- **Context:** ADR-080 requires re-running both audits before release packaging. The 1.2.0 review found new development-toolchain advisories: critical `cross-spawn` GHSA-ghv9-86vm-4v8m (Windows batch-file command injection), high `tar` 7.x extraction advisories, and moderate `minimatch` GHSA-c859-jr93-m5j4. The production audit remains clean.
+- **Decision:**
+  1. Apply the non-breaking `npm audit fix`: `cross-spawn` 7.0.6 → 7.1.2 and `tar` 7.5.23 → 7.5.24 (lockfile only).
+  2. Accept the remaining `tar` 7.x and `minimatch` advisories for 1.2.0. They sit in `electron-builder`/`node-gyp`, run only on the maintainer's macOS build machine against trusted, pinned inputs, and are not part of the packaged app.
+  3. Do not force `tar` 8 overrides or downgrade `electron-builder` to 25.x.
+- **Consequences:** The build toolchain still carries known moderate/high advisories until `electron-builder` and `node-gyp` accept `tar` 8 and `minimatch` 11.0.8+. Re-review at the next release or when those upstream releases ship.
+- **Evidence / verification:** `npm audit --omit=dev`: 0. `npm audit`: 7 (6 moderate, 1 high), down from 8 including 1 critical. The full check, e2e, and packaging checklist pass with the updated lockfile.
+

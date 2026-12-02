@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import PaneNavigation from './PaneNavigation.vue'
 import type { PaneState } from '../../../shared/ipc'
+import type { PaneChromeMode } from '../../../shared/canvas'
 import {
   findViewportPreset,
   viewportContentSize,
@@ -21,6 +22,7 @@ const props = withDefaults(
     canvas?: boolean
     viewportMenuOpen?: boolean
     customViewportRequest?: number
+    chrome?: PaneChromeMode
   }>(),
   {
     freeform: false,
@@ -31,7 +33,8 @@ const props = withDefaults(
     snapshot: undefined,
     canvas: false,
     viewportMenuOpen: false,
-    customViewportRequest: 0
+    customViewportRequest: 0,
+    chrome: 'full'
   }
 )
 
@@ -90,7 +93,8 @@ const deviceTypeLabel = computed(() => {
         ? 'Tablet'
         : 'Desktop'
   }
-  return props.pane.viewport.preset === 'custom' ? 'Custom' : 'Responsive'
+  // Responsive and Custom already read the same in the viewport trigger.
+  return ''
 })
 
 const titleTooltip = computed(() => {
@@ -214,7 +218,8 @@ function requestClose(): void {
         'pane-card-freeform': freeform,
         'pane-card-active': active,
         'pane-card-canvas': canvas
-      }
+      },
+      `pane-chrome-${chrome}`
     ]"
     :data-pane-id="pane.id"
     :aria-label="`Browser: ${pane.title}`"
@@ -298,7 +303,7 @@ function requestClose(): void {
           <div class="pane-actions">
             <button
               v-if="freeform"
-              class="icon-button"
+              class="icon-button pane-action-order"
               type="button"
               title="Bring browser to front"
               aria-label="Bring browser to front"
@@ -310,7 +315,7 @@ function requestClose(): void {
             </button>
             <button
               v-if="freeform"
-              class="icon-button"
+              class="icon-button pane-action-order"
               type="button"
               title="Send browser to back"
               aria-label="Send browser to back"
@@ -321,7 +326,7 @@ function requestClose(): void {
               </svg>
             </button>
             <button
-              class="icon-button"
+              class="icon-button pane-action-history"
               type="button"
               title="Back"
               aria-label="Go back"
@@ -333,7 +338,7 @@ function requestClose(): void {
               </svg>
             </button>
             <button
-              class="icon-button"
+              class="icon-button pane-action-history"
               type="button"
               title="Forward"
               aria-label="Go forward"
@@ -345,7 +350,7 @@ function requestClose(): void {
               </svg>
             </button>
             <button
-              class="icon-button"
+              class="icon-button pane-action-reload"
               type="button"
               title="Reload browser"
               aria-label="Reload browser"
@@ -357,7 +362,7 @@ function requestClose(): void {
               </svg>
             </button>
             <button
-              class="icon-button"
+              class="icon-button pane-action-external"
               type="button"
               title="Open in browser"
               aria-label="Open in browser"
@@ -370,7 +375,7 @@ function requestClose(): void {
               </svg>
             </button>
             <button
-              class="icon-button"
+              class="icon-button pane-actions-menu"
               type="button"
               title="Browser actions"
               aria-label="Browser actions"
@@ -396,7 +401,7 @@ function requestClose(): void {
           </div>
         </div>
         <div class="pane-address-row">
-          <span class="pane-device-type">{{ deviceTypeLabel }}</span>
+          <span v-if="deviceTypeLabel" class="pane-device-type">{{ deviceTypeLabel }}</span>
           <PaneNavigation
             :pane="pane"
             :status-id="statusId"
@@ -486,13 +491,13 @@ function requestClose(): void {
   left: 0;
   display: flex;
   flex-direction: column;
-  width: var(--pane-world-width, 100%);
-  height: 64px;
-  min-height: 64px;
+  width: var(--pane-header-width, var(--pane-world-width, 100%));
+  height: var(--pane-header-height, 64px);
+  min-height: 0;
   padding: 0;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
-  transform: scale(var(--pane-zoom, 1));
+  transform: scale(var(--pane-chrome-scale, var(--pane-zoom, 1)));
   transform-origin: top left;
   container-type: inline-size;
 }
@@ -758,8 +763,9 @@ function requestClose(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  /* 28 px keeps targets >= 24 px down to PANE_CHROME_MIN_SCALE (6/7). */
+  width: 28px;
+  height: 28px;
   padding: 0;
   border-radius: 4px;
   color: var(--text-muted);
@@ -955,5 +961,94 @@ function requestClose(): void {
   .pane-status-load-error {
     display: none;
   }
+}
+/*
+ * Zoomed-out canvas chrome (see paneChromeLayout). The header keeps its world
+ * band on screen; below the minimum chrome scale it is held at that scale so
+ * targets stay >= 24 px, and drops controls instead of shrinking them.
+ */
+.pane-chrome-compact .pane-header {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px;
+}
+
+.pane-chrome-compact .pane-header-row {
+  display: contents;
+}
+
+.pane-chrome-compact .pane-main {
+  flex: 0 1 auto;
+  max-width: 34%;
+}
+
+.pane-chrome-compact .pane-address-row {
+  order: 1;
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+}
+
+.pane-chrome-compact .pane-actions {
+  order: 2;
+}
+
+.pane-chrome-compact :deep(.address-form) {
+  min-width: 48px;
+}
+
+.pane-chrome-compact .pane-device-type,
+.pane-chrome-compact .pane-resolution {
+  display: none;
+}
+
+/* Compact controls drop out only as the header narrows; Browser actions and
+   Close always stay, and the actions menu covers everything dropped. */
+@container (max-width: 479px) {
+  .pane-chrome-compact .pane-viewport-trigger {
+    display: none;
+  }
+}
+
+@container (max-width: 419px) {
+  .pane-chrome-compact :deep(.custom-edit-button) {
+    display: none;
+  }
+}
+
+@container (max-width: 379px) {
+  .pane-chrome-compact .pane-action-external,
+  .pane-chrome-compact .pane-action-order {
+    display: none;
+  }
+}
+
+@container (max-width: 359px) {
+  .pane-chrome-compact .pane-action-history {
+    display: none;
+  }
+}
+
+@container (max-width: 239px) {
+  .pane-chrome-compact .pane-action-reload {
+    display: none;
+  }
+}
+
+.pane-chrome-label .pane-header {
+  justify-content: center;
+}
+
+.pane-chrome-label .pane-header-row {
+  height: 100%;
+}
+
+.pane-chrome-label .pane-actions,
+.pane-chrome-label .pane-viewport-trigger,
+.pane-chrome-label .pane-address-row {
+  display: none;
 }
 </style>

@@ -100,6 +100,9 @@ Legend: checked items were verified during Phase 0 (2026-11-18) on macOS 27.2.1,
 - [ ] Hand tool pans from over a pane. (E2e verifies the Hand tool hides native views and toggles state; pointer panning from inside a frame needs a manual GUI pass.)
 - [x] Canvas overview is always visible in Canvas, shows every pane and the current viewport, and Fit all brings all panes back. (E2e enters Canvas without opening anything, verifies the native panel at the bottom-right, both frame buttons and the viewport outline, clicks Fit all, and asserts both cards fit inside the workspace, keep clearance above the native bottom bar, and align their native bounds.)
 - [x] Canvas overview collapses and expands, recenters from empty map space, and hides while a custom menu or dialog is open. (E2e checks the native view height changes, the map hides/restores, the workspace background recenters, and the panel hides during menus.)
+- [x] 2026-12-02: Overview auto-collapses while every pane is in view and expands when a pane is off-camera; an explicit toggle wins for the session, and Fit stays in the collapsed header. (E2e asserts the collapsed startup state and explicit expand/collapse; a 16-pane bulk run logged collapsed after Fit and expanded at 50%.)
+- [x] 2026-12-02: Pane header chrome below ~86% zoom stays at 24 px targets: compact row at 50%, title-only label at 25%. (Axe audit with target-size passes at 50% and 25%; 720 × 520 e2e checks the compact row; light and dark screenshots inspected.)
+- [x] 2026-12-02: Bulk-adding 16 browsers wraps into a 6/6/4 grid; Fit all shows all 16 live at ~30%. Partly off-screen panes keep their last visible snapshot instead of a blank page background.
 - [x] Canvas overview frame selection and focus return. (E2e clicks a minimap frame, verifies the pane centers and becomes active, and checks the shell regains keyboard focus; the panel was also exercised visually at desktop and minimum-window widths.)
 - [x] Panes clipped only by the left, right, or bottom window edge stay live. (E2e pans a pane partly past the left window edge, verifies its native view stays visible, and checks the native bounds keep the full DOM width so the page viewport does not reflow.)
 - [x] Canvas zoom at levels where frames no longer fit. (Left/right/bottom edge clipping now stays live; visual review of very high zoom remains manual.)
@@ -159,6 +162,7 @@ Phase 4 automated coverage (`tests/e2e/accessibility.spec.ts`): Playwright role/
 
 - [x] Dangerous URL schemes are rejected. (Main-process navigation test rejects `javascript:`; unit tests cover `data:`, `file:`, `chrome:`, embedded credentials, and oversized URLs.)
 - [x] Remote non-local HTTP panes show a persistent **Not secure** warning with an accessible label and tooltip; HTTPS and local/private HTTP keep the normal state. (Targeted e2e and 320 px light/dark running-app screenshots, 2026-11-23.)
+- [x] Star and Sponsor toolbar actions open only the fixed project URLs; arbitrary targets are rejected. (E2e stubs `shell.openExternal`, verifies both URLs, and rejects an arbitrary URL; names and tab order are covered by the accessibility suite.)
 - [x] Remote pages cannot access the app preload bridge or Node APIs. (E2e checks `window.browserdeck`, `require`, and `process` are undefined.)
 - [x] Unsupported top-level navigation from a remote page is blocked. (E2e attempts `file:` and `data:` locations and verifies the pane URL is unchanged.)
 - [x] IPC rejects malformed payloads. (Unknown pane IDs and malformed bounds rejected in e2e/unit tests.)

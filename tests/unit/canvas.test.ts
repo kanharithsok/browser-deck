@@ -6,6 +6,11 @@ import {
   CANVAS_SHOWCASE_GAP,
   arrangeCanvasFrames,
   canvasContentSize,
+  canvasFitView,
+  canvasFramesInView,
+  PANE_CHROME_MIN_SCALE,
+  paneChromeLayout,
+  placeNewCanvasFrames,
   canvasFrameSize,
   canvasPaneIdsInRect,
   clampCanvasPaneTop,
@@ -318,5 +323,163 @@ describe('clampCanvasPaneTop', () => {
   it('leaves panes that are already visible unchanged', () => {
     const position = { x: 40, y: 100 }
     expect(clampCanvasPaneTop(position, { x: 0, y: 0 }, 1, 24)).toBe(position)
+  })
+})
+
+describe('canvasFitView', () => {
+  const options = { padding: 24, bottomInset: 76, minZoom: 0.25, maxZoom: 2 }
+  const twoPanes = { x: 40, y: 40, width: 1180, height: 764 }
+  const workspace = { width: 1280, height: 819 }
+  const minimap = { width: 217, height: 143 }
+
+  function screenRect(view: { zoom: number; pan: { x: number; y: number } }, bounds: typeof twoPanes) {
+    return {
+      left: view.pan.x + bounds.x * view.zoom,
+      top: view.pan.y + bounds.y * view.zoom,
+      right: view.pan.x + (bounds.x + bounds.width) * view.zoom,
+      bottom: view.pan.y + (bounds.y + bounds.height) * view.zoom
+    }
+  }
+
+  it('keeps content clear of the bottom bar and padding without a corner overlay', () => {
+    const view = canvasFitView(twoPanes, workspace, { ...options, corner: null })
+    expect(view).not.toBeNull()
+    const rect = screenRect(view!, twoPanes)
+    expect(rect.top).toBeGreaterThanOrEqual(23.5)
+    expect(rect.left).toBeGreaterThanOrEqual(23.5)
+    expect(rect.right).toBeLessThanOrEqual(1280 - 23.5)
+    expect(rect.bottom).toBeLessThanOrEqual(819 - 76 + 0.5)
+  })
+
+  it('never lets the bottom-right overlay cover content', () => {
+    const view = canvasFitView(twoPanes, workspace, { ...options, corner: minimap })
+    const rect = screenRect(view!, twoPanes)
+    const clearOfCorner =
+      rect.right <= 1280 - minimap.width + 0.5 || rect.bottom <= 819 - minimap.height + 0.5
+    expect(clearOfCorner).toBe(true)
+    const plain = canvasFitView(twoPanes, workspace, { ...options, corner: null })
+    expect(view!.zoom).toBeLessThan(plain!.zoom)
+  })
+
+  it('keeps the plain fit when content does not reach the corner', () => {
+    const phone = { x: 40, y: 40, width: 393, height: 916 }
+    const withCorner = canvasFitView(phone, workspace, { ...options, corner: minimap })
+    const plain = canvasFitView(phone, workspace, { ...options, corner: null })
+    expect(withCorner).toEqual(plain)
+  })
+
+  it('reserves a right column when that keeps content larger', () => {
+    const tall = { x: 0, y: 0, width: 600, height: 1600 }
+    const view = canvasFitView(tall, { width: 900, height: 900 }, { ...options, corner: minimap })
+    const rect = screenRect(view!, tall)
+    expect(rect.bottom).toBeGreaterThan(900 - minimap.height)
+    expect(rect.right).toBeLessThanOrEqual(900 - minimap.width + 0.5)
+  })
+
+  it('never zooms above 100% and rejects invalid input', () => {
+    const small = { x: 0, y: 0, width: 200, height: 200 }
+    expect(canvasFitView(small, workspace, { ...options, corner: minimap })!.zoom).toBe(1)
+    expect(canvasFitView({ ...small, width: 0 }, workspace, { ...options, corner: null })).toBeNull()
+    expect(canvasFitView(small, { width: 0, height: 0 }, { ...options, corner: null })).toBeNull()
+  })
+})
+
+describe('paneChromeLayout', () => {
+  it('scales the full header with the canvas at or above the minimum chrome scale', () => {
+    expect(paneChromeLayout(1, 560)).toEqual({ mode: 'full', scale: 1, width: 560, height: 64 })
+    expect(paneChromeLayout(PANE_CHROME_MIN_SCALE, 560).mode).toBe('full')
+  })
+
+  it('holds a compact header at the minimum scale inside the same screen band', () => {
+    const layout = paneChromeLayout(0.6, 560)
+    expect(layout.mode).toBe('compact')
+    expect(layout.scale).toBeCloseTo(PANE_CHROME_MIN_SCALE)
+    // Screen footprint equals the world header band at this zoom.
+    expect(layout.width * layout.scale).toBeCloseTo(560 * 0.6)
+    expect(layout.height * layout.scale).toBeCloseTo(64 * 0.6)
+    // A 28 px button stays at least 24 px on screen.
+    expect(28 * layout.scale).toBeGreaterThanOrEqual(24 - 1e-9)
+    // The compact row (32 px) still fits the band.
+    expect(layout.height).toBeGreaterThanOrEqual(32 - 1e-9)
+  })
+
+  it('falls back to a readable title-only label when a compact row no longer fits', () => {
+    expect(paneChromeLayout(PANE_CHROME_MIN_SCALE / 2, 560).mode).toBe('compact')
+    const label = paneChromeLayout(0.25, 560)
+    expect(label.mode).toBe('label')
+    expect(label.scale).toBeCloseTo(PANE_CHROME_MIN_SCALE)
+    expect(label.height * label.scale).toBeCloseTo(64 * 0.25)
+    expect(label.width * label.scale).toBeCloseTo(560 * 0.25)
+  })
+})
+
+describe('canvasFramesInView', () => {
+  const frames = [{ x: 40, y: 40, width: 560, height: 764 }]
+  it('reports whether every frame is fully visible', () => {
+    expect(canvasFramesInView(frames, { pan: { x: 0, y: 0 }, zoom: 0.5 }, { width: 800, height: 600 })).toBe(true)
+    expect(canvasFramesInView(frames, { pan: { x: 0, y: 0 }, zoom: 1 }, { width: 800, height: 600 })).toBe(false)
+    expect(canvasFramesInView(frames, { pan: { x: -100, y: 0 }, zoom: 0.5 }, { width: 800, height: 600 })).toBe(false)
+  })
+})
+
+describe('placeNewCanvasFrames', () => {
+  const frame = (id: string) => ({ id, width: 560, height: 764 })
+  const aspect = 1232 / 723
+
+  function boundsOf(rects: Array<{ x: number; y: number; width: number; height: number }>) {
+    const minX = Math.min(...rects.map((r) => r.x))
+    const minY = Math.min(...rects.map((r) => r.y))
+    const maxX = Math.max(...rects.map((r) => r.x + r.width))
+    const maxY = Math.max(...rects.map((r) => r.y + r.height))
+    return { width: maxX - minX, height: maxY - minY }
+  }
+
+  it('wraps a large batch into a grid that fits the 25% minimum zoom', () => {
+    const existing = [
+      { x: 40, y: 40, width: 560, height: 764 },
+      { x: 660, y: 40, width: 560, height: 764 }
+    ]
+    const added = Array.from({ length: 14 }, (_, index) => frame(`p${index}`))
+    const positions = placeNewCanvasFrames(existing, added, aspect)
+    const rects = [
+      ...existing,
+      ...added.map((item) => ({ ...positions[item.id]!, width: item.width, height: item.height }))
+    ]
+    const size = boundsOf(rects)
+    expect(Math.min(1232 / size.width, 723 / size.height)).toBeGreaterThanOrEqual(0.25)
+    // Continues the existing row first.
+    expect(positions.p0).toEqual({ x: 1280, y: 40 })
+    // No overlaps.
+    for (const [i, a] of rects.entries()) {
+      for (const b of rects.slice(i + 1)) {
+        const overlap = a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+        expect(overlap).toBe(false)
+      }
+    }
+  })
+
+  it('starts at the canvas origin on an empty canvas and keeps two panes side by side', () => {
+    const positions = placeNewCanvasFrames([], [frame('a'), frame('b')], aspect)
+    expect(positions.a).toEqual({ x: 40, y: 40 })
+    expect(positions.b).toEqual({ x: 660, y: 40 })
+  })
+
+  it('skips past frames a user moved into the next slot', () => {
+    const existing = [
+      { x: 40, y: 40, width: 560, height: 764 },
+      { x: 700, y: 60, width: 560, height: 764 }
+    ]
+    const positions = placeNewCanvasFrames(existing, [frame('c')], 3)
+    const placed = { ...positions.c!, width: 560, height: 764 }
+    for (const other of existing) {
+      const overlap =
+        placed.x < other.x + other.width && other.x < placed.x + placed.width &&
+        placed.y < other.y + other.height && other.y < placed.y + placed.height
+      expect(overlap).toBe(false)
+    }
+  })
+
+  it('ignores invalid frames', () => {
+    expect(placeNewCanvasFrames([], [{ id: 'x', width: 0, height: 10 }], aspect)).toEqual({})
   })
 })

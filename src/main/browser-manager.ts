@@ -68,8 +68,26 @@ interface PaneRecord {
   pageReady: boolean
   lastColorScheme: PaneColorScheme | null
   colorSchemeErrorLogged: boolean
+  /** Latest in-flight emulation CDP command, awaited by a staged reveal. */
+  emulationPending: Promise<void> | null
+  /** Latest on-screen rect requested by the shell for this pane. */
+  targetRect: PaneViewRect | null
+  /**
+   * Parked views keep their real bounds and stay visible to Chromium (so the
+   * page has its true viewport and keeps rendering) but sit beneath the
+   * opaque shell view until a correctly scaled frame exists.
+   */
+  parked: boolean
+  /** Where a parked view returns in the native stack. */
+  parkedRestore: WebContentsView | 'top' | 'bottom' | null
+  revealGeneration: number
   destroyed: boolean
 }
+
+/** Upper bound on waiting for a parked view's fresh frame. */
+const PARKED_REVEAL_TIMEOUT_MS = 150
+/** Isolated world for the constant frame-wait script; never the page's world. */
+const FRAME_WAIT_WORLD_ID = 1_337
 
 interface BrowserManagerOptions {
   onStateChanged: (state: ShellSnapshot) => void
@@ -313,6 +331,10 @@ export class BrowserManager {
       return { ok: false, error: 'Window is not available.' }
     }
 
+    if (record.parked) {
+      record.parkedRestore = 'top'
+      return { ok: true }
+    }
     // Re-adding an existing child moves it to the top of the native stack.
     this.window.contentView.addChildView(record.view)
     this.options.onPaneLayerChanged?.()
@@ -328,9 +350,21 @@ export class BrowserManager {
       return { ok: false, error: 'Window is not available.' }
     }
 
-    // Index 0 is the trusted shell; pane views start above it.
-    this.window.contentView.addChildView(record.view, 1)
+    if (record.parked) {
+      record.parkedRestore = 'bottom'
+      return { ok: true }
+    }
+    // Pane views start directly above the trusted shell.
+    const others = this.window.contentView.children.filter((child) => child !== record.view)
+    this.window.contentView.addChildView(record.view, this.aboveShellIndex(others))
     return { ok: true }
+  }
+
+  /** Test inspection: panes rendering beneath the shell before a reveal. */
+  parkedPaneIds(): string[] {
+    return [...this.panes.values()]
+      .filter((record) => !record.destroyed && record.parked)
+      .map((record) => record.id)
   }
 
   viewOrder(): string[] {
@@ -363,12 +397,28 @@ export class BrowserManager {
       }
       record.shellVisible = update.visible
       const firstBounds = !record.hasBounds
+      const wasLive = record.view.getVisible() && !record.parked
       if (update.visible || firstBounds) {
-        record.view.setBounds(update.rect)
+        record.targetRect = update.rect
       }
-      record.hasBounds = record.hasBounds || firstBounds
-      this.syncVisibility(record)
+      record.hasBounds = true
+
+      if (
+        !record.parked &&
+        ((update.visible && !wasLive && this.wantsVisible(record)) ||
+          (!record.pageReady && this.needsEmulation(record)))
+      ) {
+        // A hidden view has no frame for its new size or scale, and a page
+        // that is not ready cannot be emulated yet. Showing either in place
+        // would flash a stale or unscaled frame, so render it parked beneath the
+        // shell first.
+        this.park(record)
+      }
+      this.placeView(record)
       this.applyEmulation(record)
+      if (record.parked) {
+        this.scheduleUnpark(record)
+      }
 
       if (firstBounds && record.pendingUrl) {
         this.load(record, record.pendingUrl)
@@ -592,7 +642,9 @@ export class BrowserManager {
     await Promise.all(
       [...this.panes.values()].map(async (record) => {
         const webContents = this.liveWebContents(record)
-        if (!webContents || record.url === 'about:blank') {
+        // A hidden view has no fresh frame; capturing it yields only the page
+        // background. Skip it so the shell keeps its last good snapshot.
+        if (!webContents || record.url === 'about:blank' || !record.view.getVisible()) {
           return
         }
         try {
@@ -771,6 +823,11 @@ export class BrowserManager {
       appliedScale: 0,
       touchEmulationEnabled: null,
       pageReady: false,
+      emulationPending: null,
+      targetRect: null,
+      parked: false,
+      parkedRestore: null,
+      revealGeneration: 0,
       lastColorScheme: null,
       colorSchemeErrorLogged: false,
       destroyed: false
@@ -817,12 +874,32 @@ export class BrowserManager {
       this.emitState()
     })
 
+    webContents.on('did-start-navigation', (details) => {
+      // A new main-frame document can reset Chromium emulation, so until
+      // load-stop re-applies it the page would render unscaled in place (an
+      // unfitted layout that then visibly re-zooms). Keep it rendering
+      // parked beneath the shell instead; hiding it, or moving it outside the
+      // window, would give the page a 0x0 viewport.
+      // Same-document (history API) navigations keep their emulation.
+      if (
+        details.isMainFrame &&
+        !details.isSameDocument &&
+        this.needsEmulation(record) &&
+        !record.parked
+      ) {
+        this.park(record)
+      }
+    })
+
     webContents.on('did-stop-loading', () => {
       record.isLoading = false
       record.pageReady = true
       this.applyEmulation(record)
       this.applyColorScheme(record)
       this.syncVisibility(record)
+      if (record.parked) {
+        this.scheduleUnpark(record)
+      }
       this.emitState()
     })
 
@@ -964,18 +1041,121 @@ export class BrowserManager {
   }
 
   private syncVisibility(record: PaneRecord): void {
-    const visible =
-      record.hasBounds &&
-      record.shellVisible &&
-      record.error === null &&
-      record.url !== 'about:blank' &&
-      // A navigation can temporarily reset Chromium emulation. Keep the native
-      // view hidden while reloading an emulated pane so the old scale never
-      // flashes before the stop handler reapplies it. A non-emulated page must
-      // stay visible while loading; a hidden WebContentsView reports a 0x0
-      // viewport to the page.
-      (!record.isLoading || !record.emulationEnabled)
-    record.view.setVisible(visible)
+    this.placeView(record)
+  }
+
+  /** Visibility conditions other than the shell's own visible flag. */
+  private wantsVisible(record: PaneRecord): boolean {
+    return record.hasBounds && record.error === null && record.url !== 'about:blank'
+  }
+
+  /** True when the pane renders through Chromium emulation, not 1:1. */
+  private needsEmulation(record: PaneRecord): boolean {
+    return record.viewport.preset !== 'responsive' || this.canvasZoom !== 1
+  }
+
+  private placeView(record: PaneRecord): void {
+    if (record.targetRect) {
+      record.view.setBounds(record.targetRect)
+    }
+    record.view.setVisible(record.shellVisible && this.wantsVisible(record))
+  }
+
+  private park(record: PaneRecord): void {
+    if (!record.parked && !this.window.isDestroyed()) {
+      const children = this.window.contentView.children
+      const index = children.indexOf(record.view)
+      record.parkedRestore = index > 0 ? (children[index - 1] as WebContentsView) : 'bottom'
+      // Index 0 is the opaque trusted shell; beneath it the view is covered.
+      this.window.contentView.addChildView(record.view, 0)
+    }
+    record.parked = true
+    record.revealGeneration += 1
+    // Emulation sent while the view was hidden has not been rendered; resend
+    // it once the view is live beneath the shell.
+    record.lastEmulationSignature = ''
+  }
+
+  /**
+   * Moves a parked view on screen once the page has painted with the current
+   * size and emulation. A page still loading with emulation stays parked;
+   * the load-stop handler schedules the reveal after applying emulation.
+   */
+  private scheduleUnpark(record: PaneRecord): void {
+    const generation = ++record.revealGeneration
+    void (async () => {
+      if (!record.pageReady && this.needsEmulation(record)) {
+        return
+      }
+      const webContents = this.liveWebContents(record)
+      if (webContents) {
+        await this.waitForFreshFrame(record, webContents)
+      }
+      if (record.destroyed || record.revealGeneration !== generation) {
+        return
+      }
+      if (!record.pageReady && this.needsEmulation(record)) {
+        return
+      }
+      this.unpark(record)
+    })()
+  }
+
+  private unpark(record: PaneRecord): void {
+    record.parked = false
+    const restore = record.parkedRestore
+    record.parkedRestore = null
+    if (this.window.isDestroyed() || record.view.webContents.isDestroyed()) {
+      return
+    }
+    this.placeView(record)
+    const children = this.window.contentView.children.filter((child) => child !== record.view)
+    const floor = this.aboveShellIndex(children)
+    let index = floor
+    if (restore === 'top') {
+      index = children.length
+    } else if (restore && restore !== 'bottom') {
+      const below = children.indexOf(restore)
+      index = below >= 0 ? below + 1 : floor
+    }
+    this.window.contentView.addChildView(record.view, Math.max(floor, Math.min(index, children.length)))
+    this.options.onPaneLayerChanged?.()
+  }
+
+  /** Index just above the trusted shell, the first non-pane child. */
+  private aboveShellIndex(children: ReadonlyArray<unknown>): number {
+    const paneViews = new Set<unknown>([...this.panes.values()].map((record) => record.view))
+    const shell = children.findIndex((child) => !paneViews.has(child))
+    return shell >= 0 ? shell + 1 : 0
+  }
+
+  /**
+   * Resolves once the page has produced a frame after the latest size and
+   * emulation changes, or after a short cap. The script is a constant run in
+   * an isolated world, so the page cannot observe or stall it beyond the cap.
+   */
+  private async waitForFreshFrame(record: PaneRecord, webContents: WebContents): Promise<void> {
+    const timeout = new Promise<void>((resolve) => {
+      setTimeout(resolve, PARKED_REVEAL_TIMEOUT_MS)
+    })
+    const frames = (async () => {
+      // Re-read the latest command so retargets are included.
+      let pending = record.emulationPending
+      while (pending) {
+        await pending
+        pending = record.emulationPending === pending ? null : record.emulationPending
+      }
+      await webContents.executeJavaScriptInIsolatedWorld(
+        FRAME_WAIT_WORLD_ID,
+        [
+          {
+            code: 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))'
+          }
+        ],
+        false
+      )
+    })().catch(() => undefined)
+    await Promise.race([frames, timeout])
   }
 
   private applyUserAgent(record: PaneRecord): boolean {
@@ -1103,7 +1283,7 @@ export class BrowserManager {
         }
       }
     }
-    void apply()
+    record.emulationPending = apply()
   }
 
   private clearFixedEmulation(record: PaneRecord): void {
@@ -1123,7 +1303,7 @@ export class BrowserManager {
         }
       }
     }
-    void apply()
+    record.emulationPending = apply()
   }
 
   private ensureDebugger(record: PaneRecord, webContents: WebContents): void {

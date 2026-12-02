@@ -1483,3 +1483,103 @@ Canvas zoom now scales the whole pane as a unit. The pane slot is sized to the d
 | Dialog visual check | Light, dark, and 720 × 520 minimum-window screenshots inspected; the note wraps cleanly and stays above the import/export actions. |
 
 **Known behavior / limitations:** The note is informational and does not block export. Native Save/Open dialogs remain outside the automated e2e path. The export format still includes pane URLs and therefore their query strings; the copy warns users rather than stripping URLs. No example URL or secret is included in the dialog or docs.
+
+## Post-MVP — GitHub Star and Sponsor toolbar actions
+
+**Date:** 2026-11-23
+
+**Status:** Implemented; BD-019 complete.
+
+**Change:** Added two quiet icon actions to the top-right toolbar: **Star BrowserDeck on GitHub** and **Sponsor BrowserDeck**, in that order before Add. Both use accessible names and tooltips. The renderer can request only `repository` or `sponsor`; `src/shared/links.ts` maps those targets to fixed HTTPS URLs, and main validates the trusted shell sender and target before calling `shell.openExternal`. No arbitrary URL crosses the bridge, no star count or OAuth state is shown, and no network request occurs before a click. Add remains the far-right primary action. This supersedes the earlier Add-only toolbar copy in the README; the toolbar now groups Star, Sponsor, and Add at the right.
+
+**Files changed:** `src/shared/links.ts` (new), `src/shared/ipc.ts`, `src/preload/index.ts`, `src/main/ipc.ts`, `src/renderer/src/App.vue`, `tests/unit/links.test.ts` (new), `tests/e2e/browser-panes.spec.ts`, `tests/e2e/accessibility.spec.ts`, `README.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (ADR-081), `docs/MANUAL_CHECKS.md`, `docs/ROADMAP.md`, `.factory/STATE.md`, and `docs/PHASE_REPORTS.md`.
+
+| Check | Result |
+| --- | --- |
+| `npx vitest run tests/unit/links.test.ts` | Passed: 2 tests covering the exact fixed URLs and rejection of arbitrary/unknown targets. |
+| `make check` | Passed: typecheck, lint, 189 unit tests, all 13 light + 13 dark contrast pairs, and `make agent-check` (one expected no-`NEXT` warning). |
+| `npm run test:e2e` | Passed: 5 Playwright tests in 23.4 s. Stubs `shell.openExternal`, verifies both fixed URLs, rejects an arbitrary URL in main, and checks accessible names and Star → Sponsor → Add tab order. |
+| `npm run build` | Passed: main 160.08 kB, preload 9.78 kB, renderer JS 388.49 kB, shell CSS 37.74 kB. |
+| Toolbar visual check | Light and dark screenshots at 1280 px and 720 × 520 inspected. The star, heart, and plus icons stay grouped at the far right with no overflow; the 720 px toolbar reports `scrollWidth === clientWidth`. |
+
+**Known behavior / limitations:** Changing the repository or sponsor URL requires an app update. Clicking either action opens the system browser; BrowserDeck does not authenticate with GitHub or know whether the user starred the project. There is intentionally no star count, filled-star state, or background request.
+
+## Post-MVP — Overlay-aware canvas fit
+
+**Date:** 2026-12-02
+
+**Status:** Implemented; BD-020 complete.
+
+**Change:** Fit all (also used for the first launch fit) previously reserved space only for the bottom canvas bar, so with two Responsive panes at 1280 × 860 the native Overview minimap covered the bottom-right of the second pane, and the gap above the canvas bar (12 px) was half the top gap (24 px). The new pure helper `canvasFitView` in `src/shared/canvas.ts` keeps the plain fit when content does not reach the minimap corner; otherwise it reserves either a band above or a column beside the minimap, whichever keeps panes larger. The renderer now tracks the minimap collapsed state so a collapsed minimap reserves only its title bar. The bottom gap now matches the 24 px side/top padding. The pane address row no longer repeats "Responsive"/"Custom" under the viewport trigger; Phone/Tablet/Desktop category captions remain for presets.
+
+**Files changed:** `src/shared/canvas.ts`, `src/renderer/src/App.vue`, `src/renderer/src/components/PaneCard.vue`, `tests/unit/canvas.test.ts`, `tests/e2e/browser-panes.spec.ts`, `tests/e2e/accessibility.spec.ts`, `docs/ROADMAP.md`, `.factory/STATE.md`, `docs/PHASE_REPORTS.md`.
+
+**Test changes and why:** The lower initial zoom (0.86 instead of 0.955 at 1280 × 860) exposed pre-existing e2e fragility, reproduced on a clean `HEAD` worktree with a lower fit zoom:
+- Playwright CDP mouse input into a pane is not mapped through the pane's canvas-zoom emulation scale, so clicks/drags land on neighbouring elements. Real native input (`webContents.sendInputEvent` at scaled coordinates) was verified to hit the correct button at 86% zoom. In-pane clicks now use a `clickInPane` helper that sends native input; the heading selection uses a native triple-click.
+- `fitAllDevices` now waits for the camera to settle, and `selectViewportPreset` opens the menu by keyboard because Playwright's actionability hit-check misreports the scaled pane header; a raw mouse click at the same point was verified to open the menu.
+- The axe audit now resets canvas zoom to 100% before auditing pane chrome. Pane header buttons scale with canvas zoom and fall below the 24 px target-size minimum whenever zoom is below about 86%; this predates this slice (any 3+ pane fit triggers it) and remains a known limitation.
+
+| Check | Result |
+| --- | --- |
+| `npx vitest run tests/unit/canvas.test.ts` | Passed: 23 tests, including 5 new `canvasFitView` cases (bar clearance, corner avoidance, unchanged plain fit, right-column choice, 100% cap/invalid input). |
+| `make check` | Passed: typecheck, lint, 194 unit tests, contrast, and `make agent-check` (expected no-`NEXT` warning). |
+| `npm run test:e2e` | Passed: 5 Playwright tests, two consecutive runs (30.4 s, 30.6 s). |
+| Launch screenshot | 1280 × 860, dark: zoom 0.86, no pane under the minimap or canvas bar, balanced top/bottom margins, no duplicate Responsive caption. |
+
+**Known behavior / limitations:** When the beside-minimap column wins, content shifts left of centre. Pane chrome targets are below 24 px at canvas zoom < ~86%. Light-mode screenshots were not re-taken; no colours changed.
+
+## Post-MVP — Zoomed-out chrome, overview auto-collapse, and bulk placement
+
+**Date:** 2026-12-02
+
+**Status:** Implemented; BD-021 complete. Resolves the BD-020 limitation that pane-header targets fell below 24 px under ~86% zoom.
+
+**Changes:**
+- **Bulk placement (owner-reported fitting bug):** `ensureCanvasPositions` placed every new pane to the right of the rightmost pane, so 16 bulk-added panes formed one ~9,900 px row; Fit all stopped at the 25% minimum with 6 panes off-camera. New pure `placeNewCanvasFrames` continues the last row and wraps into a grid whose column count follows the window aspect ratio, skipping frames the user moved. Panes arriving within 1.5 s are placed as one batch (the batch ends on a pane drag or Arrange), so the grid reflects the whole bulk add. Result: 6/6/4 grid, all 16 live at 29.8% after Fit.
+- **Blank partly off-screen panes (owner-reported):** `captureSnapshots` captured hidden native views, which return only the page background, overwriting good snapshots. Hidden views are now skipped, so the shell keeps the last visible snapshot.
+- **Overview auto-collapse (follow-up 1):** the shell owns `collapsed` in `CanvasMinimapState` (validated in main). It collapses after a 400 ms settle when every pane is fully in view and expands after 250 ms when any is off-camera; an explicit user toggle wins for the session. Fit all uses the collapsed footprint when that shows everything, so the initial two-pane load is centred at 94% (was 86%). Main and the overview page hold a just-clicked value until the shell confirms it, removing a stale-state flicker. The collapsed header keeps Fit. Fixed a BD-020 bug: the renderer never received the overview's collapse action, so its collapsed tracking never updated.
+- **Zoomed-out header chrome (follow-up 2):** pure `paneChromeLayout` keeps the header inside the frame's world header band, so pane geometry and native bounds are unchanged. ≥ 6/7 zoom: full two-row header. Below that, it is held at 6/7 scale: a compact row (title, address, actions as width allows via container queries, Browser actions and Close always) while 32 px fits, then a readable title-only label. Header buttons and the address field are 28 px so 6/7 scale gives 24 px. Browser actions gained **Viewport Preset…** for compact headers.
+- **Bottom canvas bar (follow-up 3):** the percent button no longer stretches; the bar shrinks from 422 to 364 px with no overflow at 25/100/200%.
+
+**Files changed:** `src/shared/canvas.ts`, `src/shared/minimap.ts`, `src/shared/zoom.ts`, `src/main/index.ts`, `src/main/ipc.ts`, `src/main/browser-manager.ts`, `src/renderer/src/App.vue`, `src/renderer/src/components/PaneCard.vue`, `src/renderer/src/components/PaneNavigation.vue`, `src/renderer/src/minimap.ts`, `src/renderer/src/minimap.css`, `src/renderer/src/zoom.css`, unit tests (`canvas`, `minimap`), e2e specs, `README.md`, `docs/MANUAL_CHECKS.md`, `docs/ROADMAP.md`, `.factory/STATE.md`, `docs/PHASE_REPORTS.md`.
+
+**Test updates:** the startup overview is asserted collapsed, then explicitly expanded; the pane menu has 13 items; viewport/custom/open-external steps use the header control when shown and Browser actions otherwise; the 720 × 520 test checks the compact row (no overflow, all targets ≥ 24 px) before checking the 320 px full header at 100%; the accessibility test runs axe on all pane chrome at 50% (compact) and 25% (label) before the 100% audit.
+
+| Check | Result |
+| --- | --- |
+| `npx vitest run tests/unit/canvas.test.ts tests/unit/minimap.test.ts` | Passed: 39 tests, including chrome layout, in-view, and placement (16-pane fit ≥ 25%, origin start, moved-frame avoidance, invalid input) cases. |
+| `make check` | Passed: typecheck, lint, 202 unit tests, contrast, `make agent-check`. |
+| `npm run test:e2e` | Passed: 5 tests, two consecutive runs (31.3 s, 30.8 s). |
+| 16-URL bulk scenario (owner's `localhost:5173` sites) | After bulk + Fit: 29.8%, 16/16 live, overview collapsed, label chrome. 50%: compact chrome, overview expanded, partly off-screen panes show content. 110%: full chrome. Dark and light inspected. |
+| Canvas bar measurement | `scrollWidth === clientWidth` (362 px) at 25%, 100%, 200%. |
+
+**Known behavior / limitations:** Snapshots captured at a lower zoom look soft when enlarged until the pane is fully visible and live again. Compact headers truncate long titles and URLs. An explicit overview toggle lasts for the session and is not persisted. Panes added more than 1.5 s apart are placed individually (still wrapping by aspect ratio).
+
+## Post-MVP — Flicker-free reveal and fitted first paint
+
+**Date:** 2026-12-02
+
+**Status:** Implemented; BD-022 complete. Decision recorded as ADR-082.
+
+**Reproduction:** A scratch ScreenCaptureKit grabber captured the app window at ~30 fps while a Playwright script bulk-added the owner's 16 `localhost:5173` URLs, fitted them, and ran Ctrl+wheel zoom gestures; a per-frame mean-difference tool flagged frames that diverge from the settled image and return (A → B → A). A main-process sampler logged native view visibility, bounds, emulation scale, and load/navigation events.
+
+**Root causes:**
+- **Zoom-end flicker:** views are hidden during the gesture while main re-applies emulation per wheel step; a hidden view does not render, so at reveal it presented its previous-scale frame for one frame (diff spike 13.8 zooming in, 22 zooming out; pages visibly drawn too small or too large).
+- **Unfitted first paint:** emulation can only be applied after load-stop, so newly loading panes rendered their layout at the small on-screen width (mobile layouts, oversized headings) and then re-zoomed into the fitted 560 × 700 layout.
+- **SPA route blip:** a same-document `history` navigation fires `did-start-loading`/`did-stop-loading`; treating it as a load briefly hid a live page.
+
+**Change:** `BrowserManager` parks views beneath the opaque shell (index 0, real bounds, still visible to Chromium) on hidden → visible transitions, for unready panes that need emulation, and on cross-document main-frame navigations that need emulation. It resends emulation, waits for the latest CDP command and two animation frames (constant isolated-world script, 150 ms cap), then restacks the view to its previous position (or the raise/lower requested while parked). Off-window parking was tried first and rejected: the page saw a 0 × 0 viewport (a fixture recorded 0 × 0 as its first document's viewport).
+
+**Files changed:** `src/main/browser-manager.ts`, `src/main/index.ts`, `src/main/test-hook.ts` (test-only `parkedPaneIds`, `canvasZoom`), `tests/e2e/browser-panes.spec.ts`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (ADR-082), `docs/ROADMAP.md`, `.factory/STATE.md`, `docs/PHASE_REPORTS.md`. ARCHITECTURE also updated for BD-020/021 header chrome, Fit insets, the overview, and placement.
+
+| Check | Result |
+| --- | --- |
+| Frame capture, zoom in | Before: one-frame stale-scale spike (13.8). After: settle, then one 0.54–0.65 snapshot-to-live sharpening step; no reversals. |
+| Frame capture, zoom out | Before: two-frame magnified blip (22.1). After: one 1.17 sharpening step; no reversals. |
+| Frame capture, 16-pane bulk load | Before: unfitted mobile layouts that re-zoom. After: each pane goes from placeholder directly to its fitted page; no blips after settle, including on the SPA route change. |
+| Fixture first-document viewport | 560 × 700 (fitted) with beneath-shell parking; 0 × 0 with the rejected off-window parking. |
+| New e2e guard | Samples every 4 ms through Ctrl+wheel zoom in and out; fails with "revealed without parking" when the reveal parking is disabled (verified), passes with it. |
+| `make check` | Passed: typecheck, lint, 202 unit tests, contrast, `make agent-check`. |
+| `npm run test:e2e` | Passed: 5 tests, two consecutive runs (31.3 s, 31.5 s). |
+
+**Known behavior / limitations:** Views appear one to two frames later after a gesture or load (the snapshot or placeholder shows meanwhile); a page that never yields an animation frame is revealed after 150 ms. The capture/diff tools are scratch verification aids and are not part of CI.

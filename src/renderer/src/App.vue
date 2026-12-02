@@ -4,17 +4,20 @@ import AppMenu from './components/AppMenu.vue'
 import PaneCard from './components/PaneCard.vue'
 import type { AppMenuIcon, AppMenuModel } from './menu'
 import { MAX_BULK_BROWSERS, parseBulkUrlInput } from '../../shared/bulk'
+import type { ProjectLink } from '../../shared/links'
 import {
-  CANVAS_GAP,
   CANVAS_NEAR_GAP,
   CANVAS_NEAR_THRESHOLD,
-  CANVAS_ORIGIN,
   CANVAS_PROXIMITY_THRESHOLD,
   CANVAS_SNAP_THRESHOLD,
   arrangeCanvasFrames,
   canvasPaneIdsInRect,
   clampCanvasPaneTop,
   defaultCanvasPositions,
+  canvasFitView,
+  canvasFramesInView,
+  paneChromeLayout,
+  placeNewCanvasFrames,
   canvasFrameSize,
   duplicateCanvasPosition,
   snapCanvasRect,
@@ -90,7 +93,7 @@ import {
 type LayoutMode = 'grid' | 'freeform' | 'canvas'
 
 const CANVAS_FIT_PADDING = 24
-const CANVAS_BOTTOM_BAR_GAP = 12
+const CANVAS_BOTTOM_BAR_GAP = CANVAS_FIT_PADDING
 const CANVAS_BOTTOM_BAR_INSET =
   CANVAS_ZOOM_MARGIN + CANVAS_ZOOM_BAR_HEIGHT + CANVAS_BOTTOM_BAR_GAP
 
@@ -180,6 +183,15 @@ const selfClosedNotice = ref<string | null>(null)
 const usesMacTitlebar = navigator.platform.startsWith('Mac')
 const workspaceEl = ref<HTMLElement | null>(null)
 const workspaceSize = ref<Size>({ width: 0, height: 0 })
+// The overview collapses automatically while every pane is in view and
+// expands when some pane is off-camera, until the user toggles it explicitly.
+const canvasMinimapPreference = ref<'auto' | 'collapsed' | 'expanded'>('auto')
+const canvasPanesInView = ref(true)
+const canvasMinimapCollapsed = computed(() =>
+  canvasMinimapPreference.value === 'auto'
+    ? canvasPanesInView.value
+    : canvasMinimapPreference.value === 'collapsed'
+)
 const gridColumns = ref(DEFAULT_GRID_COLUMNS)
 const suspendedPaneIds = ref<ReadonlySet<string>>(new Set())
 const actionError = ref<string | null>(null)
@@ -402,6 +414,7 @@ const canvasMinimapViewport = computed(() => {
 const canvasMinimapState = computed<CanvasMinimapState>(() => ({
   theme: resolvedTheme.value,
   zoom: canvasZoom.value,
+  collapsed: canvasMinimapCollapsed.value,
   panes: orderedPanes.value.flatMap((pane) => {
     const frame = canvasFrames.value.get(pane.id)
     return frame
@@ -425,6 +438,25 @@ const canvasMinimapState = computed<CanvasMinimapState>(() => ({
     height: Math.max(1, workspaceSize.value.height)
   }
 }))
+
+const canvasAllPanesInView = computed(() =>
+  canvasFramesInView([...canvasFrames.value.values()], {
+    pan: canvasPan.value,
+    zoom: canvasZoom.value
+  }, workspaceSize.value)
+)
+
+let canvasInViewTimer: ReturnType<typeof setTimeout> | null = null
+watch(canvasAllPanesInView, (inView) => {
+  if (canvasInViewTimer !== null) {
+    clearTimeout(canvasInViewTimer)
+  }
+  // Settle before toggling so pans and zooms do not make the overview flicker.
+  canvasInViewTimer = setTimeout(() => {
+    canvasInViewTimer = null
+    canvasPanesInView.value = canvasAllPanesInView.value
+  }, inView ? 400 : 250)
+})
 
 interface DevicePaletteResult {
   pane: PaneState
@@ -821,6 +853,12 @@ const paneMenuModel = computed<AppMenuModel>(() => {
       {
         label: 'Viewport',
         items: [
+          {
+            id: 'pane:viewport',
+            label: 'Viewport Preset…',
+            icon: 'responsive',
+            disabled: !pane
+          },
           {
             id: 'pane:rotate',
             label: 'Rotate Viewport',
@@ -1239,6 +1277,17 @@ function readWorkspaceSize(): void {
   }
 }
 
+function paneChromeStyle(zoom: number, worldWidth: number): Record<string, string> {
+  const chrome = paneChromeLayout(zoom, worldWidth)
+  return {
+    '--pane-chrome-scale': String(chrome.scale),
+    '--pane-header-width': `${chrome.width}px`,
+    '--pane-header-height': `${chrome.height}px`
+  }
+}
+
+const canvasChromeMode = computed(() => paneChromeLayout(canvasZoom.value, 1).mode)
+
 function paneSlotStyle(paneId: string): Record<string, string> {
   const canvasFrame = layoutMode.value === 'canvas' ? canvasFrames.value.get(paneId) : null
   const rect = slotRects.value.get(paneId)
@@ -1260,6 +1309,7 @@ function paneSlotStyle(paneId: string): Record<string, string> {
       height: `${canvasFrame.height * zoom}px`,
       '--pane-zoom': String(zoom),
       '--pane-world-width': `${canvasFrame.width}px`,
+      ...paneChromeStyle(zoom, canvasFrame.width),
       zIndex:
         canvasPaneDrag.value?.paneId === paneId
           ? '1000'
@@ -1389,40 +1439,61 @@ function scheduleSnapshotRefresh(delay = 250): void {
   }, delay)
 }
 
+const CANVAS_PLACEMENT_BATCH_MS = 1500
+let canvasPlacementBatch: { ids: Set<string>; at: number } = { ids: new Set(), at: 0 }
+
+function endCanvasPlacementBatch(): void {
+  canvasPlacementBatch = { ids: new Set(), at: 0 }
+}
+
 function ensureCanvasPositions(): void {
   if (layoutMode.value !== 'canvas' || orderedPanes.value.length === 0) {
     return
   }
-  const paneIds = new Set(orderedPanes.value.map((pane) => pane.id))
+  const paneById = new Map(orderedPanes.value.map((pane) => [pane.id, pane]))
   const next: Record<string, CanvasPosition> = {}
+  const existing: Rect[] = []
   let changed = false
-  let rightEdge = CANVAS_ORIGIN
-  let hasPosition = false
+
+  // Panes arriving in quick succession (bulk add) are placed as one batch, so
+  // the grid's column count reflects the whole batch rather than growing row
+  // by row. Panes the user has moved leave the batch.
+  const now = Date.now()
+  const batch =
+    now - canvasPlacementBatch.at <= CANVAS_PLACEMENT_BATCH_MS
+      ? canvasPlacementBatch.ids
+      : new Set<string>()
 
   for (const [paneId, position] of Object.entries(canvasPositions.value)) {
-    if (!paneIds.has(paneId)) {
+    const pane = paneById.get(paneId)
+    if (!pane) {
       changed = true
       continue
     }
-    next[paneId] = { ...position }
-    const pane = orderedPanes.value.find((candidate) => candidate.id === paneId)
-    const width = pane ? canvasFrameSize(pane.viewport).width : 0
-    rightEdge = Math.max(rightEdge, position.x + width)
-    hasPosition = true
-  }
-
-  for (const pane of orderedPanes.value) {
-    if (next[pane.id]) {
+    if (batch.has(paneId)) {
       continue
     }
-    const width = canvasFrameSize(pane.viewport).width
-    const position = hasPosition
-      ? { x: Math.round(rightEdge + CANVAS_GAP), y: CANVAS_ORIGIN }
-      : { x: CANVAS_ORIGIN, y: CANVAS_ORIGIN }
-    next[pane.id] = position
-    rightEdge = position.x + width
-    hasPosition = true
+    next[paneId] = { ...position }
+    existing.push({ ...position, ...canvasFrameSize(pane.viewport) })
+  }
+
+  const added = orderedPanes.value
+    .filter((pane) => !next[pane.id])
+    .map((pane) => ({ id: pane.id, ...canvasFrameSize(pane.viewport) }))
+  const newlyAdded = added.filter((pane) => !batch.has(pane.id))
+  if (newlyAdded.length > 0) {
+    const viewport = canvasViewportRect()
+    const aspect = viewport.height > 1 ? viewport.width / viewport.height : 16 / 10
+    Object.assign(next, placeNewCanvasFrames(existing, added, aspect))
+    canvasPlacementBatch = { ids: new Set(added.map((pane) => pane.id)), at: now }
     changed = true
+  } else {
+    for (const pane of added) {
+      const position = canvasPositions.value[pane.id]
+      if (position) {
+        next[pane.id] = { ...position }
+      }
+    }
   }
 
   if (changed) {
@@ -1614,6 +1685,7 @@ function beginCanvasPaneDrag(event: PointerEvent, paneId: string): void {
 
   blurActiveShellControl()
   selectPane(paneId)
+  endCanvasPlacementBatch()
   canvasPaneDrag.value = {
     paneId,
     startX: event.clientX,
@@ -2186,22 +2258,39 @@ function fitCanvasToPanes(): void {
     maxX = Math.max(maxX, frame.x + frame.width)
     maxY = Math.max(maxY, frame.y + frame.height)
   }
-  const worldWidth = Math.max(1, maxX - minX)
-  const worldHeight = Math.max(1, maxY - minY)
-  const viewport = canvasViewportRect()
-  const zoom = Math.min(
-    CANVAS_MAX_ZOOM,
-    Math.max(
-      CANVAS_MIN_ZOOM,
-      Math.min(viewport.width / worldWidth, viewport.height / worldHeight, 1)
+  const bounds = { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) }
+  const fitFor = (collapsed: boolean) => {
+    const minimap = canvasMinimapSize(
+      { width: window.innerWidth, height: window.innerHeight },
+      collapsed
     )
-  )
-  canvasZoom.value = zoom
-  canvasPan.value = {
-    x: Math.round(viewport.centerX - (minX + worldWidth / 2) * zoom),
-    y: Math.round(viewport.centerY - (minY + worldHeight / 2) * zoom)
+    return canvasFitView(bounds, workspaceSize.value, {
+      padding: CANVAS_FIT_PADDING,
+      bottomInset: CANVAS_BOTTOM_BAR_INSET,
+      corner: {
+        width: minimap.width + CANVAS_MINIMAP_MARGIN,
+        height: minimap.height + CANVAS_MINIMAP_MARGIN
+      },
+      minZoom: CANVAS_MIN_ZOOM,
+      maxZoom: CANVAS_MAX_ZOOM
+    })
   }
-  syncCanvasZoomToMain(zoom)
+  const frames = [...canvasFrames.value.values()]
+  let view: ReturnType<typeof canvasFitView>
+  if (canvasMinimapPreference.value === 'auto') {
+    const compact = fitFor(true)
+    const fitsAll = compact !== null && canvasFramesInView(frames, compact, workspaceSize.value)
+    view = fitsAll ? compact : fitFor(false)
+    canvasPanesInView.value = fitsAll
+  } else {
+    view = fitFor(canvasMinimapPreference.value === 'collapsed')
+  }
+  if (!view) {
+    return
+  }
+  canvasZoom.value = view.zoom
+  canvasPan.value = view.pan
+  syncCanvasZoomToMain(view.zoom)
   saveCanvasViewNow()
   void nextTick(scheduleMeasure)
   scheduleSnapshotRefresh(300)
@@ -2361,6 +2450,7 @@ function onCanvasMinimapAction(action: CanvasMinimapAction): void {
     return
   }
   if (action.type === 'collapse') {
+    canvasMinimapPreference.value = action.collapsed ? 'collapsed' : 'expanded'
     return
   }
   fitCanvasToPanes()
@@ -3170,6 +3260,7 @@ function openCanvasArrangeMenu(): void {
 }
 
 function arrangeCanvas(mode: CanvasArrangeMode): void {
+  endCanvasPlacementBatch()
   if (layoutMode.value !== 'canvas' || orderedPanes.value.length === 0) {
     return
   }
@@ -3207,6 +3298,24 @@ async function runPaneMenuAction(paneId: string, action: string): Promise<void> 
       case 'external':
         await openPaneExternal(paneId)
         break
+      case 'viewport': {
+        // Anchor the preset menu to the pane's actions button, which stays
+        // visible in the compact header where the viewport trigger is hidden.
+        await nextTick()
+        const card = document.querySelector<HTMLElement>(
+          `.pane-card[data-pane-id="${CSS.escape(paneId)}"]`
+        )
+        const anchor =
+          card?.querySelector<HTMLElement>('.pane-viewport-trigger:not([hidden])') ?? null
+        const visibleAnchor =
+          anchor && anchor.getClientRects().length > 0
+            ? anchor
+            : card?.querySelector<HTMLElement>('.pane-actions-menu') ?? null
+        if (visibleAnchor) {
+          await openViewportMenu(paneId, visibleAnchor)
+        }
+        break
+      }
       case 'rotate': {
         const result = await window.browserdeck.rotatePaneViewport(paneId)
         if (!result.ok) {
@@ -3398,6 +3507,18 @@ async function openPaneExternal(paneId: string): Promise<void> {
     }
   } catch {
     actionError.value = 'Could not open the browser.'
+  }
+}
+
+async function openProjectLink(target: ProjectLink): Promise<void> {
+  actionError.value = null
+  try {
+    const result = await window.browserdeck.openProjectLink(target)
+    if (!result.ok) {
+      actionError.value = result.error
+    }
+  } catch {
+    actionError.value = 'Could not open the link.'
   }
 }
 
@@ -4693,20 +4814,44 @@ onBeforeUnmount(() => {
           </svg>
         </button>
       </div>
-      <button
-        class="icon-button toolbar-icon add-pane-button"
-        type="button"
-        title="Add browser"
-        aria-label="Add browser"
-        aria-haspopup="menu"
-        :aria-expanded="appMenuMode === 'add'"
-        :disabled="addingPane"
-        @click="openAddMenu"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M8 3v10M3 8h10" />
-        </svg>
-      </button>
+      <div class="toolbar-actions">
+        <button
+          class="icon-button toolbar-icon"
+          type="button"
+          title="Star BrowserDeck on GitHub"
+          aria-label="Star BrowserDeck on GitHub"
+          @click="openProjectLink('repository')"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="m8 2.5 1.7 3.4 3.8.6-2.7 2.6.6 3.8L8 11.8l-3.4 1.8.6-3.8L2.5 6.5l3.8-.6Z" />
+          </svg>
+        </button>
+        <button
+          class="icon-button toolbar-icon"
+          type="button"
+          title="Sponsor BrowserDeck"
+          aria-label="Sponsor BrowserDeck"
+          @click="openProjectLink('sponsor')"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 13.2S2.8 10.2 2.8 6.4a2.8 2.8 0 0 1 5.2-1.4 2.8 2.8 0 0 1 5.2 1.4c0 3.8-5.2 6.8-5.2 6.8Z" />
+          </svg>
+        </button>
+        <button
+          class="icon-button toolbar-icon add-pane-button"
+          type="button"
+          title="Add browser"
+          aria-label="Add browser"
+          aria-haspopup="menu"
+          :aria-expanded="appMenuMode === 'add'"
+          :disabled="addingPane"
+          @click="openAddMenu"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 3v10M3 8h10" />
+          </svg>
+        </button>
+      </div>
     </header>
 
     <div v-if="errorMessage" class="error-banner" role="status">
@@ -4783,6 +4928,7 @@ onBeforeUnmount(() => {
             :notice="paneNotices[pane.id]"
             :snapshot="layoutMode === 'canvas' ? paneSnapshots[pane.id] : undefined"
             :canvas="layoutMode === 'canvas'"
+            :chrome="layoutMode === 'canvas' ? canvasChromeMode : 'full'"
             :viewport-menu-open="appMenuMode === 'viewport' && paneMenuPaneId === pane.id"
             @close="closePane(pane.id)"
             @menu="openPaneMenu(pane.id, $event)"
@@ -5449,8 +5595,15 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
-.add-pane-button {
+.toolbar-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   margin-left: auto;
+}
+
+.add-pane-button {
   color: var(--text-muted);
 }
 

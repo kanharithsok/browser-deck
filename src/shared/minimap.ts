@@ -15,6 +15,8 @@ export interface CanvasMinimapPane {
 export interface CanvasMinimapState {
   theme: CanvasMinimapTheme
   zoom: number
+  /** Shell-decided collapsed state (auto or the user's explicit choice). */
+  collapsed: boolean
   panes: CanvasMinimapPane[]
   viewport: MinimapViewport
 }
@@ -84,6 +86,9 @@ export function parseCanvasMinimapState(value: unknown): CanvasMinimapState | nu
   if (!validRect(record.viewport)) {
     return null
   }
+  if (typeof record.collapsed !== 'boolean') {
+    return null
+  }
   if (!Array.isArray(record.panes) || record.panes.length > 512) {
     return null
   }
@@ -124,6 +129,7 @@ export function parseCanvasMinimapState(value: unknown): CanvasMinimapState | nu
   return {
     theme: record.theme,
     zoom: record.zoom,
+    collapsed: record.collapsed,
     panes,
     viewport: {
       x: record.viewport.x,

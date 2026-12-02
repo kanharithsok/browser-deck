@@ -155,9 +155,9 @@ html body {
   padding: 4px 6px;
 }
 
+/* Fit stays available while collapsed; the bottom bar already shows zoom. */
 .panel[data-collapsed='true'] .map,
-.panel[data-collapsed='true'] .zoom,
-.panel[data-collapsed='true'] #fit {
+.panel[data-collapsed='true'] .zoom {
   display: none;
 }
 
