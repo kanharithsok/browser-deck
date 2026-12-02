@@ -2487,3 +2487,16 @@ Record material technical decisions here. Keep entries short but include context
   - ScreenCaptureKit frame captures (~30 fps) of a 16-pane canvas: before, a one-frame stale-scale blip at zoom end (mean pixel difference 13.8 in and 22 out) and unfitted layouts during initial load; after, no blips, only the snapshot-to-live sharpening step.
   - E2e samples view state every 4 ms through two Ctrl+wheel gestures and fails if any view goes from hidden to live without parking; verified to fail with the reveal parking disabled.
   - The first document of a fixture pane records its fitted 560 × 700 viewport (it recorded 0 × 0 with off-window parking).
+
+## ADR-083 — Release 1.2.0 with patched cross-spawn and build-only tar/minimatch advisories accepted
+
+- **Status:** Accepted
+- **Date:** 2026-12-02
+- **Context:** ADR-080 requires re-running both audits before release packaging. The 1.2.0 review found new development-toolchain advisories: critical `cross-spawn` GHSA-ghv9-86vm-4v8m (Windows batch-file command injection), high `tar` 7.x extraction advisories, and moderate `minimatch` GHSA-c859-jr93-m5j4. The production audit remains clean.
+- **Decision:**
+  1. Apply the non-breaking `npm audit fix`: `cross-spawn` 7.0.6 → 7.1.2 and `tar` 7.5.23 → 7.5.24 (lockfile only).
+  2. Accept the remaining `tar` 7.x and `minimatch` advisories for 1.2.0. They sit in `electron-builder`/`node-gyp`, run only on the maintainer's macOS build machine against trusted, pinned inputs, and are not part of the packaged app.
+  3. Do not force `tar` 8 overrides or downgrade `electron-builder` to 25.x.
+- **Consequences:** The build toolchain still carries known moderate/high advisories until `electron-builder` and `node-gyp` accept `tar` 8 and `minimatch` 11.0.8+. Re-review at the next release or when those upstream releases ship.
+- **Evidence / verification:** `npm audit --omit=dev`: 0. `npm audit`: 7 (6 moderate, 1 high), down from 8 including 1 critical. The full check, e2e, and packaging checklist pass with the updated lockfile.
+
