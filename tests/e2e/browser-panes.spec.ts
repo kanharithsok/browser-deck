@@ -34,6 +34,8 @@ interface TestHook {
   viewStates(): Array<{ paneId: string; rect: PaneViewRect; visible: boolean }>
   emulationState(paneId: string): { enabled: boolean; scale: number; viewport: PaneViewport } | null
   viewOrder(): string[]
+  parkedPaneIds(): string[]
+  canvasZoom(): number
   readCookie(paneId: string): Promise<string | null>
   webContentsId(paneId: string): number | null
   webContentsCount(): number
@@ -211,7 +213,20 @@ async function resetCanvasZoomFromBar(
 }
 
 async function selectViewportPreset(shellPage: Page, preset: string): Promise<void> {
-  await shellPage.locator('.pane-card-active .pane-viewport-trigger').click()
+  // Open via keyboard: Playwright's pointer hit-check misreports the scaled
+  // pane header at some canvas zoom levels, while real clicks work.
+  const trigger = shellPage.locator('.pane-card-active .pane-viewport-trigger')
+  if (await trigger.isVisible()) {
+    await trigger.focus()
+    await trigger.press('Enter')
+  } else {
+    // Compact pane chrome hides the trigger; the actions menu opens it.
+    const actions = shellPage.locator('.pane-card-active .pane-actions-menu')
+    await actions.focus()
+    await actions.press('Enter')
+    const actionsMenu = shellPage.getByRole('menu', { name: 'Browser actions' })
+    await actionsMenu.getByRole('menuitem', { name: 'Viewport Preset…' }).click()
+  }
   const menu = shellPage.getByRole('menu', { name: 'Viewport preset' })
   await expect(menu).toBeVisible()
   await menu.locator(`[data-menu-item-id="viewport:${preset}"]`).click()
@@ -226,6 +241,21 @@ async function fitAllDevices(app: ElectronApplication): Promise<void> {
     throw new Error('Canvas overview is unavailable')
   }
   await minimap.getByRole('button', { name: 'Fit all browsers' }).click()
+  // The fit travels minimap -> main -> shell asynchronously. Wait for the
+  // camera to settle so later clicks do not target stale positions.
+  let previous = ''
+  await waitFor(
+    async () => {
+      await delay(120)
+      return JSON.stringify((await getSnapshot(app)).layout.view)
+    },
+    (current) => {
+      const stable = current === previous
+      previous = current
+      return stable
+    },
+    'canvas camera to settle after Fit all'
+  )
 }
 
 async function getMinimapState(app: ElectronApplication): Promise<{
@@ -298,6 +328,50 @@ async function readCookie(app: ElectronApplication, paneId: string): Promise<str
     }
     return hook.readCookie(id)
   }, paneId)
+}
+
+/**
+ * Clicks an element with real native input on the pane's webContents.
+ * Playwright's CDP mouse input uses CSS pixels and is not mapped through the
+ * pane's canvas-zoom emulation scale, so it misses targets when zoom != 1.
+ */
+async function clickInPane(
+  app: ElectronApplication,
+  page: Page,
+  paneId: string,
+  selector: string
+): Promise<void> {
+  const target = await page.locator(selector).evaluate((element) => {
+    element.scrollIntoView({ block: 'center', inline: 'center' })
+    const rect = element.getBoundingClientRect()
+    return {
+      x: rect.x + rect.width / 2,
+      y: rect.y + rect.height / 2,
+      innerWidth: window.innerWidth
+    }
+  })
+  await app.evaluate(
+    async ({ webContents }, { id, point }) => {
+      const hook = (globalThis as typeof globalThis & { __browserdeckTest?: TestHook })
+        .__browserdeckTest
+      if (!hook) {
+        throw new Error('Test hook is not installed')
+      }
+      const state = hook.viewStates().find((view) => view.paneId === id)
+      const contentsId = hook.webContentsId(id)
+      const contents = contentsId === null ? null : webContents.fromId(contentsId)
+      if (!state || !contents) {
+        throw new Error(`Pane ${id} is unavailable`)
+      }
+      const scale = state.rect.width / point.innerWidth
+      const x = Math.round(point.x * scale)
+      const y = Math.round(point.y * scale)
+      contents.sendInputEvent({ type: 'mouseMove', x, y })
+      contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
+      contents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+    },
+    { id: paneId, point: target }
+  )
 }
 
 async function readPaneBodyText(app: ElectronApplication, paneId: string): Promise<string> {
@@ -741,20 +815,19 @@ test('Browser panes: native composition, isolated auth, lifecycle, and persisten
     if (!selectionBox) {
       throw new Error('Native selection heading is unavailable')
     }
-    await alicePage.mouse.move(selectionBox.x + 2, selectionBox.y + selectionBox.height / 2)
-    await alicePage.mouse.down()
-    await alicePage.mouse.move(
-      selectionBox.x + selectionBox.width - 2,
+    // Triple-click selects the whole heading at any canvas zoom or emulation
+    // scale, without depending on glyph positions.
+    await alicePage.mouse.click(
+      selectionBox.x + selectionBox.width / 2,
       selectionBox.y + selectionBox.height / 2,
-      { steps: 8 }
+      { clickCount: 3 }
     )
-    await alicePage.mouse.up()
     expect(await alicePage.evaluate(() => window.getSelection()?.toString() ?? '')).toContain(
       'Pane one'
     )
     await alicePage.evaluate(() => window.getSelection()?.removeAllRanges())
 
-    await alicePage.locator('#storage-button').click()
+    await clickInPane(app, alicePage, alicePaneId as string, '#storage-button')
     await expect
       .poll(() => alicePage.evaluate(() => localStorage.getItem('browserdeck_fixture')))
       .not.toBeNull()
@@ -900,6 +973,15 @@ test('Browser panes: native composition, isolated auth, lifecycle, and persisten
     expect(visibleMinimap.bounds.x + visibleMinimap.bounds.width).toBe(minimapContent.width - 12)
     expect(visibleMinimap.bounds.y + visibleMinimap.bounds.height).toBe(minimapContent.height - 12)
     expect(visibleMinimap.bounds.width).toBeGreaterThanOrEqual(168)
+    // Both panes are in view after the startup fit, so the overview starts
+    // collapsed with Fit still available. Expanding it is an explicit choice
+    // that sticks for the session.
+    expect(visibleMinimap.collapsed).toBe(true)
+    await expect(minimapPage.getByRole('button', { name: 'Fit all browsers' })).toBeVisible()
+    await minimapPage.getByRole('button', { name: 'Expand overview' }).click()
+    await expect
+      .poll(async () => (await getMinimapState(app as ElectronApplication))?.collapsed)
+      .toBe(false)
     await expect(minimapPage.locator('.frame')).toHaveCount(2)
     await expect(minimapPage.locator('.viewport')).toBeVisible()
 
@@ -998,7 +1080,10 @@ test('Browser panes: native composition, isolated auth, lifecycle, and persisten
       'Viewport',
       'Manage'
     ])
-    await expect(paneActionsMenu.getByRole('menuitem')).toHaveCount(12)
+    await expect(paneActionsMenu.getByRole('menuitem')).toHaveCount(13)
+    await expect(
+      paneActionsMenu.getByRole('menuitem', { name: 'Viewport Preset…' })
+    ).toBeEnabled()
     for (const name of [
       'Back',
       'Forward',
@@ -1199,14 +1284,14 @@ test('Browser panes: native composition, isolated auth, lifecycle, and persisten
     expect(Math.abs(snapSecondAfter.x - (snapFirstAfter.x + snapFirstAfter.width))).toBeLessThanOrEqual(1)
 
     // Website content remains interactive while the label is the drag handle.
-    await alicePage.locator('#popup-button').click()
+    await clickInPane(app, alicePage, alicePaneId as string, '#popup-button')
     await expect(alicePage.locator('#output')).toContainText('Popup denied by BrowserDeck.')
     const aliceNoticeStatus = shellPage.locator(
       `.pane-card[data-pane-id="${alicePaneId}"] .pane-status`
     )
     await expect(aliceNoticeStatus).toContainText('Popup blocked')
 
-    await bobPage.locator('#permission-button').click()
+    await clickInPane(app, bobPage, bobPaneId as string, '#permission-button')
     const bobNoticeStatus = shellPage.locator(
       `.pane-card[data-pane-id="${bobPaneId}"] .pane-status`
     )
@@ -1840,8 +1925,12 @@ test('Browser panes: native composition, isolated auth, lifecycle, and persisten
     const aliceViewportTrigger = shellPage.locator(
       `.pane-card[data-pane-id="${alicePaneId}"] .pane-viewport-trigger`
     )
-    const viewportBox = await aliceViewportTrigger.boundingBox()
-    expect(viewportBox?.width).toBeLessThanOrEqual(190)
+    // Compact canvas chrome hides the trigger (the actions menu opens it), so
+    // only measure it when the full header is showing.
+    if (await aliceViewportTrigger.isVisible()) {
+      const viewportBox = await aliceViewportTrigger.boundingBox()
+      expect(viewportBox?.width).toBeLessThanOrEqual(190)
+    }
     await expect(
       aliceViewportTrigger.locator('.viewport-trigger-label')
     ).toHaveText('Google Pixel 8')
@@ -1884,10 +1973,15 @@ test('Browser panes: native composition, isolated auth, lifecycle, and persisten
     expect(customFitEmulation?.enabled).toBe(true)
     expect(customFitEmulation?.scale).toBeGreaterThan(0)
     expect(customFitEmulation?.scale).toBeLessThanOrEqual(1)
-    await expect(
-      shellPage.getByRole('button', { name: 'Edit custom viewport' })
-    ).toBeVisible()
-    await shellPage.getByRole('button', { name: 'Edit custom viewport' }).click()
+    // The full header has an inline edit shortcut; compact canvas chrome
+    // reaches the same editor through Browser actions → Viewport Preset….
+    const editCustom = shellPage.getByRole('button', { name: 'Edit custom viewport' })
+    if (await editCustom.isVisible()) {
+      await editCustom.click()
+    } else {
+      await expect(shellPage.locator('.pane-card-active')).toHaveClass(/pane-chrome-compact/)
+      await selectViewportPreset(shellPage, 'custom')
+    }
     await expect(customRow).toBeVisible()
     await expect(customRow.getByLabel('Custom viewport width')).toHaveValue('500')
     await customRow.getByRole('button', { name: 'Cancel' }).click()
@@ -2003,6 +2097,67 @@ test('Browser panes: native composition, isolated auth, lifecycle, and persisten
         state.panes[1]?.viewport.preset === 'responsive',
       'responsive viewports before zoom emulation check'
     )
+    await fitAllDevices(app as ElectronApplication)
+    await waitForVisibleAlignedBounds(app)
+
+    // Ending a zoom gesture must not flash a hidden native view's stale frame
+    // (drawn at the previous scale). A hidden view must first render parked
+    // beneath the shell and only then be stacked above it, never jump
+    // straight from hidden to live.
+    await (app as ElectronApplication).evaluate(() => {
+      const hook = (globalThis as typeof globalThis & { __browserdeckTest?: TestHook }).__browserdeckTest
+      const state = globalThis as typeof globalThis & {
+        __zoomRevealViolations?: string[]
+        __zoomRevealTimer?: ReturnType<typeof setInterval>
+      }
+      const last = new Map<string, string>()
+      state.__zoomRevealViolations = []
+      state.__zoomRevealTimer = setInterval(() => {
+        if (!hook) {
+          return
+        }
+        const parked = new Set(hook.parkedPaneIds())
+        for (const view of hook.viewStates()) {
+          const current = !view.visible ? 'hidden' : parked.has(view.paneId) ? 'parked' : 'live'
+          if (last.get(view.paneId) === 'hidden' && current === 'live') {
+            state.__zoomRevealViolations?.push(`${view.paneId} revealed without parking`)
+          }
+          last.set(view.paneId, current)
+        }
+      }, 4)
+    })
+    const zoomGestureBox = await shellPage.locator('.workspace').boundingBox()
+    if (!zoomGestureBox) {
+      throw new Error('Workspace bounds are unavailable')
+    }
+    await shellPage.mouse.move(
+      zoomGestureBox.x + zoomGestureBox.width / 2,
+      zoomGestureBox.y + zoomGestureBox.height / 2
+    )
+    for (const direction of [-1, 1]) {
+      await shellPage.keyboard.down('Control')
+      for (let step = 0; step < 6; step += 1) {
+        await shellPage.mouse.wheel(0, direction * 30)
+        await delay(16)
+      }
+      await shellPage.keyboard.up('Control')
+      await waitForVisibleAlignedBounds(app)
+      await expect
+        .poll(() => (app as ElectronApplication).evaluate(() => {
+          const hook = (globalThis as typeof globalThis & { __browserdeckTest?: TestHook }).__browserdeckTest
+          return hook?.parkedPaneIds().length ?? -1
+        }))
+        .toBe(0)
+    }
+    const zoomRevealViolations = await (app as ElectronApplication).evaluate(() => {
+      const state = globalThis as typeof globalThis & {
+        __zoomRevealViolations?: string[]
+        __zoomRevealTimer?: ReturnType<typeof setInterval>
+      }
+      clearInterval(state.__zoomRevealTimer)
+      return state.__zoomRevealViolations ?? []
+    })
+    expect(zoomRevealViolations).toEqual([])
     await fitAllDevices(app as ElectronApplication)
     await waitForVisibleAlignedBounds(app)
 
@@ -2149,10 +2304,13 @@ test('Browser panes: native composition, isolated auth, lifecycle, and persisten
     // launching the user's real browser.
     await fitAllDevices(app as ElectronApplication)
     await waitForVisibleAlignedBounds(app)
-    const externalButton = shellPage
-      .locator(`.pane-card[data-pane-id="${alicePaneId}"]`)
-      .getByRole('button', { name: 'Open in browser' })
-    await expect(externalButton).toBeEnabled()
+    const externalCard = shellPage.locator(`.pane-card[data-pane-id="${alicePaneId}"]`)
+    const externalButton = externalCard.getByRole('button', { name: 'Open in browser' })
+    // A narrow compact header moves this action into Browser actions.
+    const externalInHeader = await externalButton.isVisible()
+    if (externalInHeader) {
+      await expect(externalButton).toBeEnabled()
+    }
     await (app as ElectronApplication).evaluate(({ shell }) => {
       ;(globalThis as typeof globalThis & { __browserdeckOpenedExternal?: string | null })
         .__browserdeckOpenedExternal = null
@@ -2161,7 +2319,17 @@ test('Browser panes: native composition, isolated auth, lifecycle, and persisten
           .__browserdeckOpenedExternal = url
       }
     })
-    await externalButton.click()
+    if (externalInHeader) {
+      await externalButton.click()
+    } else {
+      const actions = externalCard.getByRole('button', { name: 'Browser actions' })
+      await actions.focus()
+      await actions.press('Enter')
+      await shellPage
+        .getByRole('menu', { name: 'Browser actions' })
+        .getByRole('menuitem', { name: 'Open in Browser' })
+        .click()
+    }
     await expect
       .poll(() =>
         (app as ElectronApplication).evaluate(
@@ -2473,8 +2641,8 @@ test('Browser panes: native composition, isolated auth, lifecycle, and persisten
     // same local origin, with a HttpOnly persistent session per profile.
     await alicePage.goto(`${fixture.url}/login`)
     await bobPage.goto(`${fixture.url}/login`)
-    await alicePage.getByRole('button', { name: 'Sign in as Alice' }).click()
-    await bobPage.getByRole('button', { name: 'Sign in as Bob' }).click()
+    await clickInPane(app, alicePage, alicePaneId as string, 'role=button[name="Sign in as Alice"]')
+    await clickInPane(app, bobPage, bobPaneId as string, 'role=button[name="Sign in as Bob"]')
     await expect(alicePage.locator('#account-name')).toHaveText('alice')
     await expect(bobPage.locator('#account-name')).toHaveText('bob')
     await waitFor(
@@ -2495,10 +2663,10 @@ test('Browser panes: native composition, isolated auth, lifecycle, and persisten
     expect(await bobPage.evaluate(() => document.cookie)).not.toContain('browserdeck_session')
 
     // Signing out of one profile must not affect the other profile.
-    await bobPage.getByRole('button', { name: 'Sign out' }).click()
+    await clickInPane(app, bobPage, bobPaneId as string, 'role=button[name="Sign out"]')
     await expect(bobPage).toHaveURL(/\/login$/)
     await expect(alicePage.locator('#account-name')).toHaveText('alice')
-    await bobPage.getByRole('button', { name: 'Sign in as Bob' }).click()
+    await clickInPane(app, bobPage, bobPaneId as string, 'role=button[name="Sign in as Bob"]')
     await expect(bobPage.locator('#account-name')).toHaveText('bob')
 
     // Close the second pane and verify its native webContents and exclusive
@@ -4046,6 +4214,52 @@ test('Layout: pane header fits at the minimum window and 320 px', async () => {
 
     const card = shellPage.locator(`.pane-card[data-pane-id="${pane.id}"]`)
     const header = card.locator('.pane-header')
+
+    // At the fitted zoom the header is compact: one row held at the minimum
+    // chrome scale, with every remaining target at least 24 px.
+    await expect(card).toHaveClass(/pane-chrome-compact/)
+    const compact = await header.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+      targets: Array.from(element.querySelectorAll('button, input'))
+        .filter((target) => target.getClientRects().length > 0)
+        .map((target) => {
+          const box = target.getBoundingClientRect()
+          return {
+            label: target.getAttribute('aria-label'),
+            width: box.width,
+            height: box.height
+          }
+        })
+    }))
+    expect(compact.scrollWidth).toBeLessThanOrEqual(compact.clientWidth + 1)
+    expect(compact.targets.map((target) => target.label)).toEqual(
+      expect.arrayContaining(['Browser actions', 'Close browser'])
+    )
+    for (const target of compact.targets) {
+      expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(23.9)
+    }
+
+    // At 100% the full two-row header returns; pan it below the toolbar.
+    const zoomPage = await waitFor(
+      async () => runningApp.windows().find((page) => page.url() === SHELL_ZOOM_URL) ?? null,
+      (page) => page !== null,
+      'narrow zoom page'
+    )
+    if (!zoomPage) {
+      throw new Error('Narrow zoom page is unavailable')
+    }
+    await resetCanvasZoomFromBar(shellPage, zoomPage)
+    await expect(card).toHaveClass(/pane-chrome-full/)
+    await shellPage.mouse.move(360, 300)
+    for (let step = 0; step < 40; step += 1) {
+      const top = (await card.boundingBox())?.y ?? 0
+      if (top >= 60) {
+        break
+      }
+      await shellPage.mouse.wheel(0, -40)
+      await delay(30)
+    }
     await waitFor(
       () => header.evaluate((element) => element.clientWidth),
       (width) => width === 320,

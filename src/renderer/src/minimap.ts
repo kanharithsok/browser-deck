@@ -25,6 +25,8 @@ const collapseButton = collapse
 let state: CanvasMinimapState | null = null
 let layout: ReturnType<typeof layoutMinimap> = null
 let collapsed = false
+let pendingCollapsed: boolean | null = null
+let pendingUntil = 0
 
 function send(action: CanvasMinimapAction): void {
   void window.browserdeck.sendCanvasMinimapAction(action).catch(() => undefined)
@@ -50,6 +52,16 @@ function render(nextState: CanvasMinimapState): void {
   document.documentElement.dataset.theme = nextState.theme
   zoomElement.textContent = `${Math.round(nextState.zoom * 100)}%`
   fitButton.disabled = nextState.panes.length === 0
+  // After a local toggle, ignore stale shell states until the shell confirms.
+  if (pendingCollapsed !== null && Date.now() > pendingUntil) {
+    pendingCollapsed = null
+  }
+  if (pendingCollapsed !== null && nextState.collapsed === pendingCollapsed) {
+    pendingCollapsed = null
+  }
+  if (pendingCollapsed === null && nextState.collapsed !== collapsed) {
+    applyCollapsed(nextState.collapsed)
+  }
 
   if (collapsed) {
     return
@@ -118,6 +130,8 @@ fitButton.addEventListener('click', () => {
 
 collapseButton.addEventListener('click', () => {
   const next = !collapsed
+  pendingCollapsed = next
+  pendingUntil = Date.now() + 2000
   applyCollapsed(next)
   send({ type: 'collapse', collapsed: next })
 })

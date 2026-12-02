@@ -215,3 +215,33 @@ task block; do not renumber it.
 - Done when: both actions open only their fixed GitHub URLs; arbitrary targets are rejected; accessible names and tooltips exist; the toolbar fits at 720 px; no fake starred state is shown.
 - Verify: `make check`; `npm run test:e2e`; `npm run build`; light/dark and minimum-window toolbar screenshots.
 - Evidence: 2026-11-23 — fixed-link unit tests, stubbed external-open e2e, accessibility names/tab order, and 720 px toolbar containment passed. `make check` passed 189 unit tests; `npm run test:e2e` passed 5 tests in 23.4 s; build main 160.08 kB, preload 9.78 kB, renderer 388.49 kB, CSS 37.74 kB.
+
+### BD-020 — Fit the initial canvas clear of floating overlays
+- Status: DONE
+- Priority: P2
+- Depends: none
+- Source: owner report (2026-12-02) that the initial page load does not fit the window well.
+- Scope: Make Fit all (including the first launch fit) keep pane content clear of the bottom canvas bar and the bottom-right Overview minimap, balance the top/bottom margins, and drop the redundant Responsive/Custom caption under the viewport trigger.
+- Done when: no pane is covered by the minimap or canvas bar after a fit; the fit math is a pure tested helper; light/dark and existing e2e checks pass.
+- Verify: `make check`; `npm run test:e2e`; 1280 × 860 launch screenshot.
+- Evidence: 2026-12-02 — `canvasFitView` unit tests; `make check` passed 194 unit tests; `npm run test:e2e` passed 5 tests twice (~30 s). See "Post-MVP — Overlay-aware canvas fit" in `docs/PHASE_REPORTS.md`.
+
+### BD-021 — Readable zoomed-out chrome, auto-collapsing overview, and fittable bulk placement
+- Status: DONE
+- Priority: P2
+- Depends: BD-020
+- Source: owner request (2026-12-02) to implement the BD-020 follow-ups and fix poor fitting with 16 bulk-added panes.
+- Scope: Auto-collapse the overview when every pane is in view; keep pane-header targets ≥ 24 px at low zoom via compact/label chrome; tighten the bottom canvas bar; wrap new panes into an aspect-matched grid; keep last good snapshots for hidden views.
+- Done when: 16 bulk-added panes fit and stay live after Fit all; axe target-size passes at 50% and 25%; the overview follows in-view state without overriding an explicit toggle; tests pass.
+- Verify: `make check`; `npm run test:e2e`; 16-URL bulk scenario against the owner's local fixture sites; light/dark screenshots.
+- Evidence: 2026-12-02 — `make check` passed 202 unit tests; `npm run test:e2e` passed 5 tests twice (31.3 s, 30.8 s); 16-pane run shows 16/16 live at 29.8% after Fit. See "Post-MVP — Zoomed-out chrome, overview auto-collapse, and bulk placement" in `docs/PHASE_REPORTS.md`.
+
+### BD-022 — No flicker at zoom end and no unfitted first paint
+- Status: DONE
+- Priority: P1
+- Depends: BD-021
+- Source: owner report (2026-12-02): flicker when a zoom gesture ends, and pages that briefly do not fit (re-zoom) on initial load.
+- Scope: Reveal native views only after they have rendered at their current size and emulation scale, without giving pages a 0 × 0 viewport; keep same-document navigations live.
+- Done when: frame captures show no stale-scale or unfitted frames for zoom in/out and a 16-pane bulk load; e2e guards the reveal path; existing tests pass.
+- Verify: `make check`; `npm run test:e2e`; ScreenCaptureKit frame capture and per-frame diff of the owner's 16-URL scenario.
+- Evidence: 2026-12-02 — see "Post-MVP — Flicker-free reveal and fitted first paint" in `docs/PHASE_REPORTS.md`; ADR-082.

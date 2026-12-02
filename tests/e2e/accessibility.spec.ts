@@ -518,6 +518,34 @@ test('Accessibility: roles, names, focus, dialogs, and axe audit', async () => {
       )
     })
 
+    await test.step('pane chrome keeps 24 px targets at every canvas zoom', async () => {
+      // Below the minimum chrome scale the header switches to a compact row
+      // (50%) or a title-only label (25%) instead of shrinking its controls.
+      const zoomPage = await findZoomPage(app as ElectronApplication)
+      const zoomMenu = shellPage.getByRole('menu', { name: 'Zoom' })
+      const chooseZoom = async (name: string) => {
+        await zoomPage.getByRole('button', { name: 'Choose zoom level' }).click()
+        await expect(zoomMenu).toBeVisible()
+        await zoomMenu
+          .getByRole('menuitemradio', { name, exact: true })
+          .or(zoomMenu.getByRole('menuitem', { name, exact: true }))
+          .click()
+        await expect(zoomMenu).toHaveCount(0)
+      }
+      for (const [name, mode] of [
+        ['50%', 'compact'],
+        ['25%', 'label']
+      ] as const) {
+        await chooseZoom(name)
+        await expect(shellPage.locator('.pane-card').first()).toHaveClass(
+          new RegExp(`pane-chrome-${mode}`)
+        )
+        expect(await auditWithAxe(shellPage, '.workspace')).toEqual([])
+      }
+      await chooseZoom('Reset (100%)')
+      await expect(shellPage.locator('.pane-card').first()).toHaveClass(/pane-chrome-full/)
+    })
+
     await test.step('workspace dialog names, focus trap, axe audit, and focus return', async () => {
       await clickAppMenuCommand(app as ElectronApplication, 'workspace-manage')
 

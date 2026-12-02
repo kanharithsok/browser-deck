@@ -449,7 +449,7 @@ async function submitAddress(): Promise<void> {
 
 .address-input {
   width: 100%;
-  height: 24px;
+  height: 28px;
   padding: 0 6px;
   border: 1px solid transparent;
   border-radius: 4px;

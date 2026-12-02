@@ -4,12 +4,12 @@
 > `docs/ROADMAP.md`; detailed evidence is `docs/PHASE_REPORTS.md`. Chat history
 > is not a state store.
 
-- Last updated: 2026-11-23
-- Current focus: BD-019 is done. No codeable `NEXT` remains; BD-003 requires a human multi-hour profiling run.
+- Last updated: 2026-12-02
+- Current focus: BD-022 (flicker-free reveal and fitted first paint) is done. No codeable `NEXT` remains; BD-003 requires a human multi-hour profiling run.
 - Next up: BD-003 (manual profiling). BD-002 is owner-blocked; release and signing tasks need owner approval/credentials.
 - Blockers: BD-003 needs a human profiling run; BD-002 manual VoiceOver pass deprioritized; BD-001 needs release approval; BD-009 needs a paid Apple Developer account; BD-010 is deferred by `SPEC.md` §19.
-- Last recorded verification: 2026-11-23 — `make check` PASS (typecheck, lint, 189 unit tests, design-token contrast, `make agent-check`); `npm run build` PASS (main 160.08 kB, preload 9.78 kB, renderer 388.49 kB, CSS 37.74 kB); `npm run test:e2e` PASS (5 Playwright tests in 23.4 s).
-- Last docs change: 2026-11-23 — documented BD-019's Star/Sponsor toolbar actions and fixed-link boundary, and recorded it as done.
+- Last recorded verification: 2026-12-02 — `make check` PASS (202 unit tests); `npm run test:e2e` PASS (5 tests, two runs, ~31 s); frame captures of zoom in/out and 16-pane load show no flicker.
+- Last docs change: 2026-12-02 — BD-022, ADR-082, ARCHITECTURE refreshed for BD-020–022.
 
 ## Working rules
 
@@ -23,7 +23,7 @@
 
 - 2026-11-23: Merged `main` (`cac3e26`, 1.2.0) into `dev` (`7cd15b9`, 1.1.0 plus agent workflow). The only conflict was `docs/PHASE_REPORTS.md`; both tails were kept.
 - 2026-11-23: `make check`, `npm run build`, and `npm run test:e2e` passed after the merge. The e2e run covers the accessibility/axe suite, the main integration path, and the many-pane Canvas menu coverage.
-- 2026-11-23: `origin/dev` includes the 1.2.0 merge and BD-004 through BD-008. `dev` is 1 commit ahead with BD-019; nothing is pushed. 1.2.0 is not published, so Homebrew still serves 1.1.0.
+- 2026-11-23: `origin/dev` includes the 1.2.0 merge and BD-004 through BD-008. `dev` with BD-019 through BD-022 is pushed to `origin/dev`. 1.2.0 is not published, so Homebrew still serves 1.1.0.
 - 2026-11-23: BD-004 added `addressSecurityState`, a persistent **Not secure** warning for remote HTTP panes, accessible label/tooltip, narrow-width icon fallback, URL unit tests, and targeted e2e.
 - 2026-11-23: BD-002 was deprioritized by the owner. The manual VoiceOver spoken-order pass remains unverified and is recorded as blocked rather than silently removed.
 - 2026-11-23: BD-005 added a trusted-shell notice for unexpected self-closed panes, with normal close kept silent. Targeted e2e covers normal close, notice text/dismissal, and cleanup.
@@ -31,3 +31,6 @@
 - 2026-11-23: BD-007 re-checked the dependency tree. The runtime audit is clean; the six moderate `minimatch` advisories remain build-only with no stable non-breaking upstream fix. ADR-080 accepts the risk with a release-time review trigger, and `package:dir` still succeeds.
 - 2026-11-23: BD-008 added the Workspaces dialog transfer note and accessible description, updated the README capability copy, and verified the dialog in light/dark plus all local README links.
 - 2026-11-23: BD-019 added quiet Star and Sponsor toolbar actions with a fixed repository/sponsor allowlist, main-process external open, unit/e2e/accessibility coverage, and a 720 px containment check.
+- 2026-12-02: BD-020 made Fit all avoid the Overview minimap and canvas bar, balanced margins, and removed the duplicate Responsive caption. E2E in-pane clicks now use native input because Playwright CDP input ignores pane emulation scale. Committed and pushed on `dev`.
+- 2026-12-02: BD-021 wraps new panes into an aspect-matched grid (16 bulk panes fit at ~30%), keeps last good snapshots for hidden views, auto-collapses the overview, keeps header targets ≥ 24 px at low zoom (compact/label chrome), and tightens the bottom bar. Committed and pushed on `dev`.
+- 2026-12-02: BD-022 parks native views beneath the shell until they have rendered at the current size/scale (zoom-end flicker and unfitted first paint fixed); same-document navigations stay live. Committed and pushed on `dev`.

@@ -43,7 +43,8 @@ html body {
 }
 
 .percent-button {
-  flex: 1;
+  flex: none;
+  width: 64px;
   gap: 4px;
   color: var(--text);
   font-size: 12px;

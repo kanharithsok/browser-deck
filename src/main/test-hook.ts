@@ -12,6 +12,8 @@ export interface PaneflowTestHook {
     viewport: PaneViewport
   } | null
   viewOrder: () => string[]
+  parkedPaneIds: () => string[]
+  canvasZoom: () => number
   readCookie: (paneId: string) => Promise<string | null>
   webContentsId: (paneId: string) => number | null
   webContentsCount: () => number

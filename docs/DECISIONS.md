@@ -2460,3 +2460,30 @@ Record material technical decisions here. Keep entries short but include context
 - **Alternatives considered:**
 - **Consequences:**
 - **Evidence / verification:**
+
+## ADR-082 — Reveal native views from beneath the shell after a fresh frame
+
+- **Status:** Accepted
+- **Date:** 2026-12-02
+- **Context:** Native pane views are hidden during Canvas gestures and while an emulated page loads. A hidden `WebContentsView` does not render, so showing it at a new size or emulation scale presented its last frame first: zooming visibly flickered at gesture end (pages briefly drawn at the previous scale), and newly loading panes rendered their unemulated layout at the on-screen width before re-zooming when load-stop applied emulation. A view moved outside the window instead reports a 0 × 0 viewport to its page, as a hidden view does.
+
+- **Decision:**
+  1. "Park" a view instead of revealing it in place: keep its real bounds and `visible` state, but restack it to index 0, beneath the opaque trusted shell. Chromium keeps rendering it at its true viewport while the shell's snapshot or placeholder covers it.
+  2. Park on any shell hidden → visible transition, for panes that are not ready and need emulation, and on cross-document main-frame navigations (`did-start-navigation`, `isMainFrame && !isSameDocument`) that need emulation. Same-document (history API) navigations do not park.
+  3. Unpark once the latest emulation command has resolved (resent after parking) and the page has produced two animation frames, measured with a constant script in an isolated world and capped at 150 ms; then restack the view where it was, or where a raise/lower request made while parked asked for it.
+  4. Compute "just above the shell" from the live child list rather than assuming the shell is at index 0.
+
+- **Alternatives considered:**
+  - **Move parked views outside the window.** Rejected; the page sees a 0 × 0 viewport, which can trigger responsive re-layouts and scroll resets.
+  - **Keep views live during gestures.** Rejected; every wheel step would re-emulate and re-position live pages, producing jitter and cost on many-pane canvases.
+  - **Fixed delay before reveal.** Rejected; too short on heavy pages, wasteful on light ones.
+
+- **Consequences:**
+  - Views appear about one to two frames later after a gesture, with the snapshot shown meanwhile.
+  - Emulated panes show the loading placeholder until their first correctly scaled frame instead of an unfitted page.
+  - The isolated-world script is constant, returns only a boolean, and exposes nothing to remote content.
+
+- **Evidence / verification:**
+  - ScreenCaptureKit frame captures (~30 fps) of a 16-pane canvas: before, a one-frame stale-scale blip at zoom end (mean pixel difference 13.8 in and 22 out) and unfitted layouts during initial load; after, no blips, only the snapshot-to-live sharpening step.
+  - E2e samples view state every 4 ms through two Ctrl+wheel gestures and fails if any view goes from hidden to live without parking; verified to fail with the reveal parking disabled.
+  - The first document of a fixture pane records its fitted 560 × 700 viewport (it recorded 0 × 0 with off-window parking).

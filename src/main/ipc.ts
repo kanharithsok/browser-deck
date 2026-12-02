@@ -730,8 +730,9 @@ export function registerIpcHandlers(context: IpcContext): void {
         return { ok: false, error: 'Invalid canvas minimap action.' }
       }
       if (action.type === 'collapse') {
+        // Resize immediately for responsiveness; the shell records the user's
+        // explicit choice so automatic collapsing stops overriding it.
         context.setCanvasMinimapCollapsed(action.collapsed)
-        return { ok: true }
       }
       context.forwardCanvasMinimapAction(action)
       return { ok: true }
