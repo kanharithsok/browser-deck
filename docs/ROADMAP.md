@@ -45,16 +45,6 @@ _None assigned. BD-003 is READY but requires a human multi-hour profiling run._
 
 ## Blocked
 
-### BD-001 — Publish the next BrowserDeck release and refresh the Homebrew cask
-- Status: BLOCKED
-- Priority: P1
-- Depends: none
-- Blocker: explicit owner approval to tag, publish, and update the public cask.
-- Source: `README.md` "Install with Homebrew" and "Packaging"; `docs/PHASE_REPORTS.md` 1.1.0 release entry.
-- Scope: Confirm the release commit and version, build the arm64 DMG/ZIP, publish the GitHub release with `SHA256SUMS.txt`, and update `kanharithsok/tap/browser-deck` to the new version and checksum.
-- Done when: the release assets and checksums exist, `brew fetch` verifies the cask, and a clean `brew install --cask` installs the new version.
-- Verify: `npm run package:mac`; `shasum -a 256`; `brew fetch`; `brew install --cask`; launch smoke.
-
 ### BD-002 — Complete the manual VoiceOver and focus-ring pass
 - Status: BLOCKED
 - Priority: P1
@@ -245,3 +235,13 @@ task block; do not renumber it.
 - Done when: frame captures show no stale-scale or unfitted frames for zoom in/out and a 16-pane bulk load; e2e guards the reveal path; existing tests pass.
 - Verify: `make check`; `npm run test:e2e`; ScreenCaptureKit frame capture and per-frame diff of the owner's 16-URL scenario.
 - Evidence: 2026-12-02 — see "Post-MVP — Flicker-free reveal and fitted first paint" in `docs/PHASE_REPORTS.md`; ADR-082.
+
+### BD-001 — Publish the next BrowserDeck release and refresh the Homebrew cask
+- Status: DONE
+- Priority: P1
+- Depends: none
+- Source: `README.md` "Install with Homebrew" and "Packaging"; `docs/PHASE_REPORTS.md` 1.1.0 release entry.
+- Scope: Confirm the release commit and version, build the arm64 DMG/ZIP, publish the GitHub release with `SHA256SUMS.txt`, and update `kanharithsok/tap/browser-deck` to the new version and checksum.
+- Done when: the release assets and checksums exist, `brew fetch` verifies the cask, and a clean `brew install --cask` installs the new version.
+- Verify: `npm run package:mac`; `shasum -a 256`; `brew fetch`; `brew install --cask`; launch smoke.
+- Evidence: 2026-12-02 — owner approved; PR #57 merged; `v1.2.0` published with ZIP/DMG/`SHA256SUMS.txt`; tap updated; `brew fetch` verified the checksum and a clean `brew install --cask` installed 1.2.0. See "BrowserDeck 1.2.0 release" in `docs/PHASE_REPORTS.md`.

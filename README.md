@@ -6,7 +6,7 @@ BrowserDeck is a local-first macOS desktop application for developers, designers
 
 > **Terminology:** The application UI calls each browser frame a **browser**. The code and architecture notes retain **pane** for the underlying native `WebContentsView`; **device** is reserved for viewport/emulation details such as device pixel ratio.
 
-> **Name:** BrowserDeck 1.2.0 is the current development version; 1.1.0 is the latest published Homebrew release. The local 1.0.0 build was developed as PaneFlow; startup migrates the old app-data directory and browser partitions.
+> **Name:** BrowserDeck 1.2.0 is the latest published release, available through Homebrew and GitHub Releases. The local 1.0.0 build was developed as PaneFlow; startup migrates the old app-data directory and browser partitions.
 
 > **Project status:** BrowserDeck 1.2.0 is the current source version. It is a working Electron/Vue browser workspace with isolated persistent sessions, a Canvas-only workspace with world-space snapping, a custom browser menu and canvas context menu, native-aware view hiding, native Browser-menu commands, per-browser viewport emulation, workspace persistence and management, safe window bounds, per-pane session release on close, persisted system/light/dark themes, unsigned arm64 macOS packaging, repeated-switch leak stress, workspace import/export, active-pane accessibility, automated Playwright/CDP/axe accessibility audits, a 50-cycle loaded-page soak, and a security-hardened shell/IPC/session boundary. Post-1.0 hardening covers a VoiceOver/manual screen-reader pass, longer CPU/memory profiling, Windows/Linux packaging, and signed/notarized distribution once Apple Developer credentials exist. See [`SECURITY.md`](./SECURITY.md).
 

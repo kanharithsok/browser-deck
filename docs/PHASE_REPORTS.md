@@ -1238,7 +1238,7 @@ Canvas zoom now scales the whole pane as a unit. The pane slot is sized to the d
 
 **Date:** 2026-11-20
 
-**Status:** Implemented in source; not yet published to Homebrew.
+**Status:** Implemented and published on 2026-12-02 (see "BrowserDeck 1.2.0 release").
 
 **Change:** Added **Open multiple browsers…** to the Add browser menu and empty state. The dialog accepts one URL per line, validates the whole batch before creation, caps at 50 browsers, and uses the selected browser's viewport (or the last batch viewport) as the default. Each URL creates an independent profile through the existing validated viewport path. Added common selected-browser actions to the top toolbar: a shared viewport menu and Reload selected. Close the selected set with Delete; no close control is shown in the selection toolbar or menu. Both the persistent Select tool and temporary Cmd/Ctrl Select clear the active browser and selection when empty canvas is clicked. Holding Cmd on macOS or Ctrl on Windows/Linux temporarily activates Select while shell chrome has focus, mirroring hold-Space Hand. Phone/tablet panes now translate mouse drags into touch scrolling. The shell also fits or restores the camera before sending a new pane's first bounds, so the first document loads at its fitted viewport instead of a 0×0 or pre-fit size. Added native text-selection coverage to ensure page pointer drags remain browser-native.
 
@@ -1583,3 +1583,30 @@ Canvas zoom now scales the whole pane as a unit. The pane slot is sized to the d
 | `npm run test:e2e` | Passed: 5 tests, two consecutive runs (31.3 s, 31.5 s). |
 
 **Known behavior / limitations:** Views appear one to two frames later after a gesture or load (the snapshot or placeholder shows meanwhile); a page that never yields an animation frame is revealed after 150 ms. The capture/diff tools are scratch verification aids and are not part of CI.
+
+## BrowserDeck 1.2.0 release
+
+**Date:** 2026-12-02
+
+**Status:** Published; BD-001 complete. Owner-approved merge and release.
+
+**Steps:** Release-time dependency review (ADR-080 trigger) found new build-only advisories; a non-breaking `npm audit fix` patched `cross-spawn` (critical, Windows-only) and `tar`, and the remaining build-only `tar`/`minimatch` advisories were accepted in ADR-083. PR #57 merged `dev` into `main` after CI passed (merge commit `775039d`). Artifacts were built from `main`, the GitHub release `v1.2.0` was published from `775039d`, and the `kanharithsok/tap` cask was updated (tap commit `310a423`).
+
+| Check | Result |
+| --- | --- |
+| `npm audit --omit=dev` | 0 vulnerabilities. |
+| `npm audit` | 7 build-only (6 moderate `minimatch`, 1 high `tar` 7.x), down from 8 including 1 critical. Accepted in ADR-083. |
+| `npm ci` + `make check` | Passed: typecheck, lint, 202 unit tests, contrast, `make agent-check`. |
+| `npm run test:e2e` | Passed: 5 tests (38.8 s) after a clean install. |
+| PR #57 CI | `checks` passed (25 s). |
+| `npm run package:mac` (from `main`) | `BrowserDeck-1.2.0-arm64.zip` 119,227,300 bytes; `BrowserDeck-1.2.0-arm64.dmg` 122,890,322 bytes. |
+| `npx @electron/fuses read` | RunAsNode, NodeOptions, and NodeCliInspect disabled; embedded ASAR integrity and OnlyLoadAppFromAsar enabled; GrantFileProtocolExtraPrivileges disabled (`undefined` is the known WasmTrapHandlers label). |
+| `Info.plist` | `com.kanharithsok.browser-deck`, version 1.2.0, `icon.icns`, `public.app-category.developer-tools`, `ElectronAsarIntegrity` present. |
+| `codesign -dv` | `Signature=adhoc`, no team identifier; not notarized. |
+| Packaged launch | Fresh `--user-data-dir`: running after 8 s, workspace and app state created, no errors; the real Application Support directory was not modified. |
+| `dist/` contents | Release artifacts, block maps, builder metadata, and the `.app` only; no user data or credentials. |
+| `SHA256SUMS.txt` | ZIP `f29eaf7ebc86e8e396fa90ea6bb3245438f2acdd3f6ab99b6e362b15fdb0b598`; DMG `6d14e7dcde36caba20f28b270a1e1ff63cefcafa9e6303d9820dbc7b7fe2b55c`; `shasum -c` OK. |
+| GitHub release | `v1.2.0` (Latest) with ZIP, DMG, and `SHA256SUMS.txt`; uploaded sizes match local. |
+| Homebrew | Cask set to 1.2.0 with the ZIP SHA-256. `brew update` + `brew fetch --cask --force` verified the checksum; `brew install --cask kanharithsok/tap/browser-deck` installed 1.2.0 into `/Applications/BrowserDeck.app` with quarantine removed; the installed app launched with a fresh user-data directory. |
+
+**Known behavior / limitations:** The build remains unsigned/ad-hoc and arm64-only (BD-009 tracks signing and notarization). Build-time `tar`/`minimatch` advisories remain until upstream packaging tools accept patched majors.
