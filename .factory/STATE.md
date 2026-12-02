@@ -5,11 +5,11 @@
 > is not a state store.
 
 - Last updated: 2026-12-02
-- Current focus: BD-022 (flicker-free reveal and fitted first paint) is done. No codeable `NEXT` remains; BD-003 requires a human multi-hour profiling run.
-- Next up: BD-003 (manual profiling). BD-002 is owner-blocked; release and signing tasks need owner approval/credentials.
-- Blockers: BD-003 needs a human profiling run; BD-002 manual VoiceOver pass deprioritized; BD-001 needs release approval; BD-009 needs a paid Apple Developer account; BD-010 is deferred by `SPEC.md` §19.
+- Current focus: BrowserDeck 1.2.0 is released (BD-001 done). No codeable `NEXT` remains; BD-003 needs a human profiling run.
+- Next up: BD-003 (manual profiling). BD-002 is owner-blocked; BD-009 needs Apple Developer credentials.
+- Blockers: BD-003 needs a human profiling run; BD-002 manual VoiceOver pass deprioritized; BD-009 needs a paid Apple Developer account; BD-010 is deferred by `SPEC.md` §19.
 - Last recorded verification: 2026-12-02 — `make check` PASS (202 unit tests); `npm run test:e2e` PASS (5 tests, two runs, ~31 s); frame captures of zoom in/out and 16-pane load show no flicker.
-- Last docs change: 2026-12-02 — BD-022, ADR-082, ARCHITECTURE refreshed for BD-020–022.
+- Last docs change: 2026-12-02 — recorded the 1.2.0 release (BD-001), ADR-083, and the published README status.
 
 ## Working rules
 
@@ -23,7 +23,7 @@
 
 - 2026-11-23: Merged `main` (`cac3e26`, 1.2.0) into `dev` (`7cd15b9`, 1.1.0 plus agent workflow). The only conflict was `docs/PHASE_REPORTS.md`; both tails were kept.
 - 2026-11-23: `make check`, `npm run build`, and `npm run test:e2e` passed after the merge. The e2e run covers the accessibility/axe suite, the main integration path, and the many-pane Canvas menu coverage.
-- 2026-11-23: `origin/dev` includes the 1.2.0 merge and BD-004 through BD-008. `dev` with BD-019 through BD-022 is pushed to `origin/dev`. 1.2.0 is not published, so Homebrew still serves 1.1.0.
+- 2026-11-23: `origin/dev` includes the 1.2.0 merge and BD-004 through BD-008. `dev` with BD-019 through BD-022 is pushed to `origin/dev`. 1.2.0 is published (GitHub `v1.2.0`, Homebrew cask 1.2.0).
 - 2026-11-23: BD-004 added `addressSecurityState`, a persistent **Not secure** warning for remote HTTP panes, accessible label/tooltip, narrow-width icon fallback, URL unit tests, and targeted e2e.
 - 2026-11-23: BD-002 was deprioritized by the owner. The manual VoiceOver spoken-order pass remains unverified and is recorded as blocked rather than silently removed.
 - 2026-11-23: BD-005 added a trusted-shell notice for unexpected self-closed panes, with normal close kept silent. Targeted e2e covers normal close, notice text/dismissal, and cleanup.
@@ -34,3 +34,4 @@
 - 2026-12-02: BD-020 made Fit all avoid the Overview minimap and canvas bar, balanced margins, and removed the duplicate Responsive caption. E2E in-pane clicks now use native input because Playwright CDP input ignores pane emulation scale. Committed and pushed on `dev`.
 - 2026-12-02: BD-021 wraps new panes into an aspect-matched grid (16 bulk panes fit at ~30%), keeps last good snapshots for hidden views, auto-collapses the overview, keeps header targets ≥ 24 px at low zoom (compact/label chrome), and tightens the bottom bar. Committed and pushed on `dev`.
 - 2026-12-02: BD-022 parks native views beneath the shell until they have rendered at the current size/scale (zoom-end flicker and unfitted first paint fixed); same-document navigations stay live. Committed and pushed on `dev`.
+- 2026-12-02: Released 1.2.0. PR #57 merged `dev` to `main` (`775039d`); GitHub release `v1.2.0`; tap commit `310a423`; brew fetch/install verified. Build-only audit advisories accepted in ADR-083.
