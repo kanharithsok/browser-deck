@@ -1610,3 +1610,43 @@ Canvas zoom now scales the whole pane as a unit. The pane slot is sized to the d
 | Homebrew | Cask set to 1.2.0 with the ZIP SHA-256. `brew update` + `brew fetch --cask --force` verified the checksum; `brew install --cask kanharithsok/tap/browser-deck` installed 1.2.0 into `/Applications/BrowserDeck.app` with quarantine removed; the installed app launched with a fresh user-data directory. |
 
 **Known behavior / limitations:** The build remains unsigned/ad-hoc and arm64-only (BD-009 tracks signing and notarization). Build-time `tar`/`minimatch` advisories remain until upstream packaging tools accept patched majors.
+
+## Dependency warning cleanup — patched overrides except node-gyp's tar
+
+**Date:** 2026-12-03
+
+**Status:** Implemented; BD-023 complete. Decision recorded as ADR-084.
+
+**Reproduction:** A clean install in a temporary copy of `package.json`/`package-lock.json` printed four deprecation warnings: `inflight@1.0.6`, `rimraf@2.6.3`, `glob@7.2.3`, and `boolean@3.2.0`. `npm audit` reported 7 build-only advisories: 6 moderate `minimatch` and 1 high `tar`.
+
+**Causes:**
+- `@electron/asar` 3.4.1 (pinned by `app-builder-lib` 26.18.0 and used by `electron-builder-squirrel-windows`) depends on `glob@7`, which pulls `inflight`.
+- `@electron/universal` 2.0.3 and `app-builder-lib` 26.18.0 pin vulnerable `minimatch` 9/10.
+- `electron-winstaller` → `temp@0.9.4` → `rimraf@2.6.3`.
+- `app-builder-lib` → `@electron/get@3.1.0` → `global-agent@3.0.0` → `boolean@3.2.0`.
+- `app-builder-lib` and `node-gyp` 12.4.0 still consume `tar` 7.5.24; all 7.x/8.0.x releases are covered by the high extraction advisories.
+
+**Change:**
+- Added tested npm `overrides`: `@electron/asar` 4.3.4, `@electron/universal` 3.0.6, `global-agent` 4.1.8, `minimatch` 11.0.10, and `rimraf` 6.1.4.
+- Kept `tar` 7.5.24. A trial override to 8.1.0 broke `node-gyp install` during Node header extraction with `TypeError: extract needs input or file`; upstream `node-gyp` still calls the legacy streaming `tar.extract()` form that tar 8 removed. The override was reverted rather than shipping a broken native-rebuild path.
+- Recorded `allowScripts` approvals for `electron-winstaller@5.4.0` and `fsevents@2.3.3` after review, so npm 11.21+ does not warn about or skip their install scripts.
+- Rejected the audit's `electron-builder@25.1.0` suggestion after a trial produced 16 advisories, including a critical one.
+
+**Files changed:** `package.json`, `package-lock.json`, `README.md`, `SECURITY.md`, `docs/DECISIONS.md` (ADR-084), `docs/ROADMAP.md`, `docs/PHASE_REPORTS.md`, `.factory/STATE.md`.
+
+| Check | Result |
+| --- | --- |
+| Fresh `npm ci` in a temp copy | 445 packages; no deprecation warnings; no install-script warnings; 1 high advisory. |
+| `npm audit --omit=dev` | 0 vulnerabilities. |
+| `npm audit` | 1 high (`tar` 7.5.24 via `app-builder-lib` and `node-gyp`), down from 7 (6 moderate, 1 high). |
+| `make check` | Passed: typecheck, lint, 18 files / 202 unit tests, contrast, `make agent-check`. |
+| `npm run test:e2e` | Passed: 5 tests in 39.1 s. |
+| `npm run package:dir` | Passed: arm64 `BrowserDeck.app`; Electron zip extraction, `@electron/rebuild`, ASAR creation, and fuses succeeded. |
+| `electron-builder --mac --universal --dir` | Passed: x64/arm64 merge through `@electron/universal` 3.0.6 and ASAR creation for both halves. |
+| `node-gyp install --target=26.14.0` with tar 7.5.24 | Passed (`gyp info ok`). |
+| `node-gyp install --target=26.14.0` with tar 8.1.0 | Failed (`extract needs input or file`); documents why tar stays at 7. |
+| `temp` + `rimraf` 6 cleanup smoke | Passed; `temp.cleanupSync()` removed the temporary directory. |
+| `@electron/asar` API smoke | `extractFile`, `createPackageFromStreams`, and `statFile` present and usable from CommonJS. |
+| Packaged launch with a throwaway `--user-data-dir` | Running after 8 s; created `app-state.json`, `profiles.json`, and `workspaces/`; no stderr. |
+
+**Known behavior / limitations:** The one high `tar` advisory remains build-only until `node-gyp` adopts tar 8. The overrides cross major versions inside `electron-builder`; macOS arm64 and universal packaging are verified, but Windows packaging is untested because it is deferred by `SPEC.md` §19. Do not force tar 8 without repeating the node-gyp header-install check.

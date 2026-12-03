@@ -194,11 +194,11 @@ Run from a clean checkout:
 ## Dependency audit
 
 - `npm audit --omit=dev` reports **0** vulnerabilities in production dependencies.
-- The full development-tool audit reports six moderate `minimatch` advisories (GHSA-g3hv-75wg-m249 / CVE-2026-118764) in the `electron-builder` chain. The vulnerable range is 7.0.0 through 11.0.0; the patched release is 11.0.1.
-- The vulnerable copies are build/packaging-only and are not shipped in the app runtime. `electron-builder` 26.18.0 and 26.18.1 still pin `minimatch` 9/10 through `@electron/universal` and `app-builder-lib`; 27.0.0-alpha.15 still pins `minimatch ^10.2.5`. The audit’s offered fix is a breaking downgrade to `electron-builder` 25.1.0.
-- BrowserDeck accepts this build-time risk for 1.2.0 rather than forcing a two-major-version `minimatch` override or downgrading the packaging line. See ADR-080.
-- 2026-12-02 release review for 1.2.0: a non-breaking `npm audit fix` moved `cross-spawn` to 7.1.2 (clears critical GHSA-ghv9-86vm-4v8m, a Windows-only command injection) and `tar` to 7.5.24. Remaining: the `minimatch` advisories above plus GHSA-c859-jr93-m5j4, and high `tar` 7.x extraction advisories (for example GHSA-mhqm-9wj8-w7r4) that need `tar` 8, which `app-builder-lib`/`node-gyp` do not accept yet. All are build-time only (`electron-builder`, `node-gyp`), extract or glob only trusted, pinned inputs, and are not shipped; accepted for 1.2.0 in ADR-083.
-- Re-run both audits before the next release packaging change, and re-review when a stable `electron-builder` release uses `minimatch` 11.0.1+ or `@electron/universal` 3.x removes the vulnerable dependency. Do not use untrusted glob patterns in build configuration.
+- The 2026-12-03 dependency review added tested `overrides` for `@electron/asar` 4.3.4, `@electron/universal` 3.0.6, `global-agent` 4.1.8, `minimatch` 11.0.10, and `rimraf` 6.1.4. This removes the `glob@7`/`inflight`, `rimraf@2`, and `boolean` deprecation warnings and clears the six moderate `minimatch` advisories. A fresh `npm ci` now prints no deprecation warnings.
+- The full development-tool audit still reports **one high** `tar` 7.5.24 advisory (GHSA-mhqm-9wj8-w7r4 and related extraction issues). `tar` 8.1.0 is patched but breaks `node-gyp` 12.4.0's streaming `tar.extract()` API; `node-gyp install` was verified to fail with `extract needs input or file`, so the override was rejected as a functional regression. The `tar` copy is build/packaging-only, is not shipped, and extracts only trusted, pinned Electron/Node headers over HTTPS with checksum verification.
+- npm 11.21+ install scripts for `electron-winstaller@5.4.0` and `fsevents@2.3.3` are explicitly approved in `package.json` (`allowScripts`) after review; no install-script warnings remain.
+- BrowserDeck accepts the remaining build-time risk rather than patching or forking `node-gyp`. See ADR-084 (which supersedes ADR-080 and the `minimatch` part of ADR-083). The 2026-12-02 release review also moved `cross-spawn` to 7.1.2 (clears critical GHSA-ghv9-86vm-4v8m) and `tar` to 7.5.24 in ADR-083.
+- Re-run both audits before the next release packaging change, and re-review when `electron-builder`/`node-gyp` accept `tar` 8 or remove the remaining overridden majors. Do not use untrusted glob patterns or archives in build configuration.
 
 ## Reporting
 
