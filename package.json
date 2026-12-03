@@ -30,6 +30,13 @@
   "dependencies": {
     "vue": "3.5.45"
   },
+  "overrides": {
+    "@electron/asar": "4.3.4",
+    "@electron/universal": "3.0.6",
+    "global-agent": "4.1.8",
+    "minimatch": "11.0.10",
+    "rimraf": "6.1.4"
+  },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.1",
@@ -48,5 +55,9 @@
     "vitest": "5.1.1",
     "vue-eslint-parser": "10.3.0",
     "vue-tsc": "3.3.14"
+  },
+  "allowScripts": {
+    "electron-winstaller@5.4.0": true,
+    "fsevents@2.3.3": true
   }
 }

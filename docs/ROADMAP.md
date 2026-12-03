@@ -5,7 +5,7 @@ source of truth; `docs/DECISIONS.md` holds accepted ADRs; `docs/PHASE_REPORTS.md
 is the detailed evidence log. This file records only what is next, ready,
 blocked, or worth keeping as an idea.
 
-- Last reviewed: 2026-11-23
+- Last reviewed: 2026-12-03
 - Selection rule: `/next` takes the single `NEXT` task. If none is marked, it
   takes the first `READY` task by priority. `BLOCKED` and `IDEA` tasks are not
   eligible until `/plan` promotes them.
@@ -235,6 +235,16 @@ task block; do not renumber it.
 - Done when: frame captures show no stale-scale or unfitted frames for zoom in/out and a 16-pane bulk load; e2e guards the reveal path; existing tests pass.
 - Verify: `make check`; `npm run test:e2e`; ScreenCaptureKit frame capture and per-frame diff of the owner's 16-URL scenario.
 - Evidence: 2026-12-02 — see "Post-MVP — Flicker-free reveal and fitted first paint" in `docs/PHASE_REPORTS.md`; ADR-082.
+
+### BD-023 — Clean dependency install warnings and build-tool advisories
+- Status: DONE
+- Priority: P2
+- Depends: none
+- Source: owner report (2026-12-03): `npm start`/install logs show deprecated packages and vulnerabilities.
+- Scope: Re-check a fresh install and both audits; remove deprecated transitive packages and the `minimatch` advisories with tested `overrides`; keep `tar` only where upstream tooling cannot accept the patched major; align docs and npm install-script approvals.
+- Done when: a fresh `npm ci` has no deprecation or install-script warnings; the runtime audit is 0; the full audit contains only the demonstrably upstream-blocked advisory; packaging and tests pass.
+- Verify: fresh `npm ci`; `npm audit --omit=dev`; `npm audit`; `make check`; `npm run test:e2e`; `npm run package:dir`; universal packaging; `node-gyp install` with both tar majors.
+- Evidence: 2026-12-03 — `overrides` remove all four deprecated packages and the six `minimatch` advisories; full audit is 1 high build-only `tar` 7.5.24 because tar 8 breaks `node-gyp` streaming extraction. Fresh `npm ci` is warning-free; `make check` passed 202 unit tests; `npm run test:e2e` passed 5 tests; arm64 and universal packaging passed. See ADR-084 and "Dependency warning cleanup — patched overrides except node-gyp's tar" in `docs/PHASE_REPORTS.md`.
 
 ### BD-001 — Publish the next BrowserDeck release and refresh the Homebrew cask
 - Status: DONE

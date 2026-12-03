@@ -2500,3 +2500,35 @@ Record material technical decisions here. Keep entries short but include context
 - **Consequences:** The build toolchain still carries known moderate/high advisories until `electron-builder` and `node-gyp` accept `tar` 8 and `minimatch` 11.0.8+. Re-review at the next release or when those upstream releases ship.
 - **Evidence / verification:** `npm audit --omit=dev`: 0. `npm audit`: 7 (6 moderate, 1 high), down from 8 including 1 critical. The full check, e2e, and packaging checklist pass with the updated lockfile.
 
+## ADR-084 — Override deprecated build dependencies except tar, which node-gyp cannot accept
+
+- **Status:** Accepted
+- **Date:** 2026-12-03
+- **Supersedes:** ADR-080; the `minimatch` acceptance in ADR-083. ADR-083's `tar` acceptance remains.
+- **Context:** A clean `npm ci` on 2026-12-03 still printed four deprecation warnings (`glob@7.2.3` and `inflight@1.0.6` through `@electron/asar@3.4.1`, `rimraf@2.6.3` through `temp@0.9.4`/`electron-winstaller`, and `boolean@3.2.0` through `global-agent@3.0.0`/`@electron/get@3.1.0`). The full audit still reported seven build-only advisories: six moderate `minimatch` and one high `tar`. `electron-builder` 26.18.0 is the current stable release and still pins those transitive majors. npm 11.21.3 also began reporting unapproved dependency install scripts.
+
+- **Decision:**
+  1. Add npm `overrides` for the packaging chain: `@electron/asar` 4.3.4, `@electron/universal` 3.0.6, `global-agent` 4.1.8, `minimatch` 11.0.10, and `rimraf` 6.1.4.
+  2. Do **not** override `tar` to 8.1.0. A verified trial showed that `node-gyp` 12.4.0, pulled in by `@electron/rebuild`, uses the legacy streaming `tar.extract()` API; tar 8 rejects it with `extract needs input or file`. Keep `tar` 7.5.24 and the single high build-time advisory under the ADR-083 risk terms.
+  3. Record explicit `allowScripts` approvals for `electron-winstaller@5.4.0` and `fsevents@2.3.3` so npm 11.21+ runs their reviewed install scripts instead of silently skipping them.
+  4. Re-review when `electron-builder`/`node-gyp` accept `tar` 8, or when a stable packaging release removes the remaining transitive overrides.
+
+- **Alternatives considered:**
+  - **Keep the deprecated tree and only document it.** Rejected; the patched majors install cleanly and the packaging and universal-build checks pass.
+  - **Force `tar` 8 for the whole tree.** Rejected after `node-gyp install` failed during header extraction. This is a functional break, not a theoretical compatibility concern.
+  - **Downgrade to `electron-builder` 25.1.0 as the audit suggests.** Rejected; a trial produced 16 advisories (`tar`, `glob`, `gauge`, `npmlog`, and others), including a critical one.
+  - **Patch or fork `node-gyp` to use tar 8.** Rejected; a maintained fork of a build tool is more risk and maintenance than one accepted build-only advisory.
+
+- **Consequences:**
+  - A fresh install has no deprecation or install-script warnings, and `npm audit` drops from 7 advisories to 1 high build-only `tar` advisory. The runtime audit is 0.
+  - The overrides cross majors. They were verified on macOS arm64 and universal packaging, including ASAR creation and merging; Windows packaging remains untested because it is deferred by `SPEC.md` §19.
+  - Any future native dependency still needs `tar` 7 until `node-gyp` updates its extraction code. Do not add a tar 8 override without repeating the node-gyp header-install check.
+
+- **Evidence / verification:**
+  - Fresh `npm ci`: no deprecation warnings and no unapproved install-script warnings.
+  - `npm audit --omit=dev`: 0. `npm audit`: 1 high (`tar` 7.5.24) instead of 7.
+  - `npm run package:dir`: arm64 `BrowserDeck.app` built; ASAR creation succeeded.
+  - `electron-builder --mac --universal --dir`: x64/arm64 merge through `@electron/universal` 3.0.6 succeeded.
+  - `node-gyp install` passed with tar 7.5.24 and failed with tar 8.1.0, documenting the reason for the exception.
+  - `make check` passed 202 unit tests; `npm run test:e2e` passed 5 tests.
+

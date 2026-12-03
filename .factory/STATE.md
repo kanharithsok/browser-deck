@@ -4,12 +4,12 @@
 > `docs/ROADMAP.md`; detailed evidence is `docs/PHASE_REPORTS.md`. Chat history
 > is not a state store.
 
-- Last updated: 2026-12-02
-- Current focus: BrowserDeck 1.2.0 is released (BD-001 done). No codeable `NEXT` remains; BD-003 needs a human profiling run.
+- Last updated: 2026-12-03
+- Current focus: BrowserDeck 1.2.0 is released (BD-001 done) and the dependency warning cleanup is complete (BD-023 done). No codeable `NEXT` remains; BD-003 needs a human profiling run.
 - Next up: BD-003 (manual profiling). BD-002 is owner-blocked; BD-009 needs Apple Developer credentials.
 - Blockers: BD-003 needs a human profiling run; BD-002 manual VoiceOver pass deprioritized; BD-009 needs a paid Apple Developer account; BD-010 is deferred by `SPEC.md` §19.
-- Last recorded verification: 2026-12-02 — `make check` PASS (202 unit tests); `npm run test:e2e` PASS (5 tests, two runs, ~31 s); frame captures of zoom in/out and 16-pane load show no flicker.
-- Last docs change: 2026-12-02 — recorded the 1.2.0 release (BD-001), ADR-083, and the published README status.
+- Last recorded verification: 2026-12-03 — fresh `npm ci` has no deprecation/install-script warnings; `npm audit` is 1 high build-only `tar` (runtime 0); `make check` PASS (202 unit tests); `npm run test:e2e` PASS (5 tests, 39.1 s); arm64/universal packaging and a packaged launch PASS.
+- Last docs change: 2026-12-03 — recorded BD-023 and ADR-084 (patched build-dependency overrides, tar 7 exception).
 
 ## Working rules
 
@@ -35,3 +35,4 @@
 - 2026-12-02: BD-021 wraps new panes into an aspect-matched grid (16 bulk panes fit at ~30%), keeps last good snapshots for hidden views, auto-collapses the overview, keeps header targets ≥ 24 px at low zoom (compact/label chrome), and tightens the bottom bar. Committed and pushed on `dev`.
 - 2026-12-02: BD-022 parks native views beneath the shell until they have rendered at the current size/scale (zoom-end flicker and unfitted first paint fixed); same-document navigations stay live. Committed and pushed on `dev`.
 - 2026-12-02: Released 1.2.0. PR #57 merged `dev` to `main` (`775039d`); GitHub release `v1.2.0`; tap commit `310a423`; brew fetch/install verified. Build-only audit advisories accepted in ADR-083.
+- 2026-12-03: BD-023 removed all four install deprecations and the six `minimatch` advisories with tested overrides. `tar` stays 7.5.24 because forcing 8.1.0 breaks `node-gyp` streaming extraction; that single high build-only advisory is accepted in ADR-084. Added `allowScripts` approvals for npm 11.21+.
